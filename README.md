@@ -44,7 +44,44 @@ This project is being developed incrementally, with a focus on clean architectur
 
 ## Getting Started
 
-Setup instructions will be added as the backend is implemented.
+### Requirements
+
+- Python 3.12 or newer
+- Windows PowerShell
+
+### Set up the existing virtual environment
+
+From the project directory, activate the existing `.venv`:
+
+```powershell
+.\.venv\Scripts\Activate.ps1
+```
+
+If `.venv` does not exist in a fresh checkout, create it first:
+
+```powershell
+py -3.12 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+```
+
+### Install for development
+
+When ready to install the project and its development tools, run:
+
+```powershell
+python -m pip install -e ".[dev]"
+```
+
+### Run checks
+
+```powershell
+python -m pytest
+python -m ruff check .
+```
+
+### Environment configuration
+
+`.env.example` documents the environment variable names planned for future development. It is a template only. No `.env` file is created by these setup instructions; when local configuration is needed, make a private `.env` copy yourself and add real credentials there. Keep `.env` out of version control.
 
 ## License
 

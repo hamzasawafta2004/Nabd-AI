@@ -1,0 +1,1 @@
+"""Nabd AI application package."""
