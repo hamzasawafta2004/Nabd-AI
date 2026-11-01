@@ -82,6 +82,22 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 
 The health endpoint is available at <http://127.0.0.1:8000/health> and the interactive API documentation at <http://127.0.0.1:8000/docs>.
 
+### Try the echo endpoint
+
+Send a JSON request to `POST /echo`:
+
+```json
+{"message": "Hello, Nabd AI!"}
+```
+
+The response is:
+
+```json
+{"reply": "You said: Hello, Nabd AI!"}
+```
+
+This endpoint is educational; it does not use AI or store messages.
+
 ### Run tests and linting
 
 ```powershell
