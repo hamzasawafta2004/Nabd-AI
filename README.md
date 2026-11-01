@@ -66,13 +66,23 @@ py -3.12 -m venv .venv
 
 ### Install for development
 
-When ready to install the project and its development tools, run:
+With the existing `.venv` activated, install the project and its development tools:
 
 ```powershell
 python -m pip install -e ".[dev]"
 ```
 
-### Run checks
+### Run the local API
+
+Start the development server bound to localhost:
+
+```powershell
+python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+```
+
+The health endpoint is available at <http://127.0.0.1:8000/health> and the interactive API documentation at <http://127.0.0.1:8000/docs>.
+
+### Run tests and linting
 
 ```powershell
 python -m pytest

@@ -8,10 +8,10 @@ version = "0.1.0"
 description = "An AI-powered knowledge and research assistant."
 readme = "README.md"
 requires-python = ">=3.12"
-dependencies = []
+dependencies = ["fastapi", "uvicorn"]
 
 [project.optional-dependencies]
-dev = ["pytest", "ruff"]
+dev = ["pytest", "ruff", "httpx"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["app"]
