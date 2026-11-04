@@ -45,3 +45,10 @@ def test_echo_overlong_message_returns_unprocessable_entity() -> None:
     response = client.post("/echo", json={"message": "a" * 501})
 
     assert response.status_code == 422
+
+
+def test_unknown_route_returns_not_found() -> None:
+    response = client.get("/does-not-exist")
+
+    assert response.status_code == 404
+    assert response.json() == {"detail": "Not Found"}

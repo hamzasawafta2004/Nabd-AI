@@ -98,6 +98,10 @@ The response is:
 
 This endpoint is educational; it does not use AI or store messages.
 
+### API error responses
+
+Unknown routes return HTTP 404. Invalid `POST /echo` inputs return HTTP 422. Future application-specific errors may use FastAPI's `HTTPException` with safe, user-facing messages.
+
 ### Run tests and linting
 
 ```powershell
