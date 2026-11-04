@@ -1,24 +1,35 @@
 # Nabd AI — Knowledge & Research Assistant
 
-Nabd AI is an AI-powered knowledge and research assistant designed to provide grounded answers from documents, analyze structured data, and support research workflows.
+Nabd AI is an AI engineering project for building a knowledge and research assistant that will provide grounded answers from documents and support structured data workflows.
 
 ## Project Status
 
-**Status:** Initial development (Phase 0)
+**Phase 0 — Project Setup:** Complete.
 
-This project is being developed incrementally, with a focus on clean architecture, testing, and reliable AI systems.
+**Phase 1 — Backend Foundation:** Complete. The current application provides:
 
-## Planned Features
+- A FastAPI application with `GET /health` and `POST /echo`.
+- `APIRouter` modules for the API routes and Pydantic request and response models. The echo request validates `message` as a required string between 1 and 500 characters.
+- `pydantic-settings` configuration for `APP_NAME`, `APP_ENV`, `DEBUG`, and `LOG_LEVEL`.
+- A basic named `nabd_ai` logger helper. Application-specific events are not yet logged.
+- FastAPI's default HTTP 404 response for unknown routes and HTTP 422 validation responses for invalid echo requests.
+- Pytest tests and Ruff linting configuration.
 
-- Document upload and text extraction (PDF/TXT)
-- Retrieval-Augmented Generation (RAG)
-- Source-grounded answers with citations
-- CSV data analysis
-- Agent workflows using LangGraph
-- Conversation history and persistence
-- REST API using FastAPI
-- Automated testing and CI/CD
-- Containerized deployment using Docker
+The echo endpoint is educational: it returns the submitted message with a prefix and does not use AI or store messages.
+
+## Development Roadmap
+
+- [x] Phase 0 — Project Setup
+- [x] Phase 1 — Backend Foundation
+- [ ] Phase 2 — REST API Development
+- [ ] Phase 3 — RAG Pipeline
+- [ ] Phase 4 — LangGraph AI Agent
+- [ ] Phase 5 — Database Persistence
+- [ ] Phase 6 — Docker & Containerization
+- [ ] Phase 7 — Testing, Security & CI
+- [ ] Phase 8 — Deployment & Documentation
+
+RAG, LLM integration, agents, a database, and deployment are not yet implemented.
 
 ## Planned Tech Stack
 
@@ -30,18 +41,6 @@ This project is being developed incrementally, with a focus on clean architectur
 - **Version Control:** Git, GitHub
 - **Deployment:** Docker, GitHub Actions
 
-## Development Roadmap
-
-- [ ] Phase 0 — Project setup
-- [ ] Phase 1 — Backend structure
-- [ ] Phase 2 — FastAPI endpoints
-- [ ] Phase 3 — Document RAG pipeline
-- [ ] Phase 4 — Agent tools and LangGraph
-- [ ] Phase 5 — Database persistence
-- [ ] Phase 6 — Docker
-- [ ] Phase 7 — Testing, security, and CI
-- [ ] Phase 8 — Deployment and documentation
-
 ## Getting Started
 
 ### Requirements
@@ -49,7 +48,7 @@ This project is being developed incrementally, with a focus on clean architectur
 - Python 3.12 or newer
 - Windows PowerShell
 
-### Set up the existing virtual environment
+### Set up the virtual environment
 
 From the project directory, activate the existing `.venv`:
 
@@ -57,7 +56,7 @@ From the project directory, activate the existing `.venv`:
 .\.venv\Scripts\Activate.ps1
 ```
 
-If `.venv` does not exist in a fresh checkout, create it first:
+For a fresh checkout without `.venv`, create and activate it:
 
 ```powershell
 py -3.12 -m venv .venv
@@ -66,7 +65,7 @@ py -3.12 -m venv .venv
 
 ### Install for development
 
-With the existing `.venv` activated, install the project and its development tools:
+With `.venv` activated, install the project and development tools:
 
 ```powershell
 python -m pip install -e ".[dev]"
@@ -80,11 +79,11 @@ Start the development server bound to localhost:
 python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
-The health endpoint is available at <http://127.0.0.1:8000/health> and the interactive API documentation at <http://127.0.0.1:8000/docs>.
+The health endpoint is available at <http://127.0.0.1:8000/health>. Interactive API documentation is available at <http://127.0.0.1:8000/docs>.
 
 ### Try the echo endpoint
 
-Send a JSON request to `POST /echo`:
+Send this JSON body to `POST /echo`:
 
 ```json
 {"message": "Hello, Nabd AI!"}
@@ -96,11 +95,7 @@ The response is:
 {"reply": "You said: Hello, Nabd AI!"}
 ```
 
-This endpoint is educational; it does not use AI or store messages.
-
-### API error responses
-
-Unknown routes return HTTP 404. Invalid `POST /echo` inputs return HTTP 422. Future application-specific errors may use FastAPI's `HTTPException` with safe, user-facing messages.
+Unknown routes return HTTP 404, and invalid `POST /echo` requests return HTTP 422. Future application-specific errors may use FastAPI's `HTTPException` with safe, user-facing details.
 
 ### Run tests and linting
 
@@ -111,7 +106,7 @@ python -m ruff check .
 
 ### Environment configuration
 
-`.env.example` documents the environment variable names planned for future development. It is a template only. No `.env` file is created by these setup instructions; when local configuration is needed, make a private `.env` copy yourself and add real credentials there. Keep `.env` out of version control.
+`.env.example` documents the current setting names and includes placeholders for future configuration. The application currently reads `APP_NAME`, `APP_ENV`, `DEBUG`, and `LOG_LEVEL` from process environment variables; it does not load `.env` files. No real `.env` file is required or created by these instructions.
 
 ## License
 
