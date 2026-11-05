@@ -1,5 +1,7 @@
 """Pydantic models used by the Nabd AI API."""
 
+from typing import Literal
+
 from pydantic import BaseModel, Field
 
 
@@ -9,3 +11,9 @@ class EchoRequest(BaseModel):
 
 class EchoResponse(BaseModel):
     reply: str
+
+
+class DocumentUploadResponse(BaseModel):
+    filename: str
+    type: Literal["application/pdf", "text/plain"]
+    size: int

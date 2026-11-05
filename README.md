@@ -95,6 +95,16 @@ The response is:
 {"reply": "You said: Hello, Nabd AI!"}
 ```
 
+### Upload document metadata
+
+`POST /documents` accepts one PDF or UTF-8 TXT file as multipart form data. Files are limited to 10 MiB (10,485,760 bytes). A successful response contains only the sanitized filename, canonical MIME type, and byte size:
+
+```json
+{"filename": "report.pdf", "type": "application/pdf", "size": 12345}
+```
+
+The endpoint validates the extension and basic content characteristics, but does not fully validate PDF structure. Starlette may temporarily spool multipart uploads before endpoint validation. The 10 MiB limit applies to the uploaded file measured by the endpoint, not the entire HTTP request body, so it is not a complete request-size limit. The endpoint does not extract text, persist files, or perform RAG or LLM processing.
+
 Unknown routes return HTTP 404, and invalid `POST /echo` requests return HTTP 422. Future application-specific errors may use FastAPI's `HTTPException` with safe, user-facing details.
 
 ### Run tests and linting
