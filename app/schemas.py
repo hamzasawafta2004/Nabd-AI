@@ -17,3 +17,7 @@ class DocumentUploadResponse(BaseModel):
     filename: str
     type: Literal["application/pdf", "text/plain"]
     size: int
+
+
+class ErrorResponse(BaseModel):
+    detail: str

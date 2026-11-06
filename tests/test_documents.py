@@ -121,3 +121,22 @@ def test_upload_unusable_filename_returns_bad_request() -> None:
     )
 
     assert response.status_code == 400
+
+
+def test_documents_openapi_documents_expected_responses() -> None:
+    responses = app.openapi()["paths"]["/documents"]["post"]["responses"]
+
+    assert {"200", "400", "413", "415", "422"} <= responses.keys()
+    assert (
+        responses["200"]["content"]["application/json"]["schema"]["$ref"]
+        == "#/components/schemas/DocumentUploadResponse"
+    )
+    for status_code in ("400", "413", "415"):
+        assert (
+            responses[status_code]["content"]["application/json"]["schema"]["$ref"]
+            == "#/components/schemas/ErrorResponse"
+        )
+    assert (
+        responses["422"]["content"]["application/json"]["schema"]["$ref"]
+        == "#/components/schemas/HTTPValidationError"
+    )

@@ -5,7 +5,7 @@ import unicodedata
 
 from fastapi import APIRouter, HTTPException, UploadFile
 
-from app.schemas import DocumentUploadResponse
+from app.schemas import DocumentUploadResponse, ErrorResponse
 
 router = APIRouter()
 
@@ -29,7 +29,24 @@ def _safe_basename(filename: str | None) -> str:
     return sanitized
 
 
-@router.post("/documents", response_model=DocumentUploadResponse)
+@router.post(
+    "/documents",
+    response_model=DocumentUploadResponse,
+    responses={
+        400: {
+            "model": ErrorResponse,
+            "description": "Invalid or empty upload",
+        },
+        413: {
+            "model": ErrorResponse,
+            "description": "File exceeds 10 MiB",
+        },
+        415: {
+            "model": ErrorResponse,
+            "description": "Unsupported file type or invalid file content",
+        },
+    },
+)
 async def upload_document(file: UploadFile) -> DocumentUploadResponse:
     """Validate one PDF or UTF-8 text upload and return metadata only."""
     try:
