@@ -21,7 +21,7 @@ The echo endpoint is educational: it returns the submitted message with a prefix
 
 - [x] Phase 0 — Project Setup
 - [x] Phase 1 — Backend Foundation
-- [ ] Phase 2 — REST API Development
+- [x] Phase 2 — REST API Development
 - [ ] Phase 3 — RAG Pipeline
 - [ ] Phase 4 — LangGraph AI Agent
 - [ ] Phase 5 — Database Persistence
