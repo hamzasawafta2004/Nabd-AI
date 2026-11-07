@@ -99,6 +99,10 @@ The response is:
 
 `POST /chat` is a placeholder contract. Valid requests currently return HTTP 503 because a chat service is not available yet. AI-generated answers are not implemented.
 
+### Phase 3 extraction capability
+
+An internal extraction service supports UTF-8 TXT and text-based PDF content. Scanned PDFs without extractable text are reported as having no extractable text; OCR is not supported. This service is not connected to `POST /documents`, which continues to validate uploads and return metadata only.
+
 ### Upload document metadata
 
 `POST /documents` accepts one PDF or UTF-8 TXT file as multipart form data. Files are limited to 10 MiB (10,485,760 bytes). A successful response contains only the sanitized filename, canonical MIME type, and byte size:
