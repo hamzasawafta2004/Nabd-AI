@@ -67,13 +67,21 @@ class E5Backend(EmbeddingBackend):
         return self._model
 
     def count_tokens(self, text: str) -> int:
-        """Count special tokens too, rejecting overflow without truncation."""
+        """Count the model-input tokens, including special tokens, untruncated.
+
+        Match Transformer.tokenize in Sentence Transformers 5.1.2: strip
+        surrounding whitespace, then lowercase only if configured. This is
+        model-input preprocessing; original TextChunk text stays unchanged.
+        """
         if not isinstance(text, str):
             raise ValueError("Embedding input must be a string.")
         model = self._get_model()
+        model_text = text.strip()
+        if model[0].do_lower_case:
+            model_text = model_text.lower()
         try:
             encoded = model.tokenizer(
-                text, add_special_tokens=True, truncation=False, padding=False
+                model_text, add_special_tokens=True, truncation=False, padding=False
             )
         except (OSError, RuntimeError, ValueError):
             raise EmbeddingError("E5 token counting failed.") from None

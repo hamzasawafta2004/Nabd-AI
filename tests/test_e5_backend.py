@@ -35,6 +35,7 @@ class FakeTokenizer:
 class FakeModel:
     max_seq_length = 512
     default_prompt_name = "saved_prompt"
+    do_lower_case = False
 
     def __init__(self):
         self.tokenizer = FakeTokenizer()
@@ -43,6 +44,10 @@ class FakeModel:
 
     def get_sentence_embedding_dimension(self):
         return 384
+
+    def __getitem__(self, index):
+        assert index == 0
+        return self
 
     def encode(self, texts, **kwargs):
         self.calls.append((list(texts), kwargs))
@@ -116,7 +121,7 @@ def test_special_tokens_unicode_prompts_order_and_conversion(setup_backend):
     vectors = backend.encode(texts)
     assert model.tokenizer.calls == [
         (
-            text,
+            text.strip(),
             {"add_special_tokens": True, "truncation": False, "padding": False},
         )
         for text in texts
@@ -260,3 +265,62 @@ def test_existing_service_contract(setup_backend):
         ["passage: hello"],
         ["query: \u0645\u0631\u062d\u0628\u0627"],
     ]
+
+
+@pytest.mark.parametrize("prefix", ["query: ", "passage: "])
+@pytest.mark.parametrize(
+    "content",
+    ["  English", "English  ", "\tEnglish\n", "\u0645\u0631\u062d\u0628\u0627\n"],
+)
+@pytest.mark.parametrize("lowercase", [False, True])
+def test_preflight_matches_model_preprocessing(
+    setup_backend, prefix, content, lowercase
+):
+    backend, model, _, _ = setup_backend
+    model.do_lower_case = lowercase
+    original = " \t" + prefix + content + "\n "
+    expected = original.strip()
+    if lowercase:
+        expected = expected.lower()
+
+    class MeasuredTokenizer(FakeTokenizer):
+        def __call__(self, text, **kwargs):
+            self.calls.append((text, kwargs))
+            # A deterministic fake whose count detects unprocessed whitespace.
+            return {"input_ids": [0, *map(ord, text), 1]}
+
+    model.tokenizer = MeasuredTokenizer()
+    assert backend.count_tokens(original) == len(expected) + 2
+    backend.encode([original])
+    assert all(text == expected for text, _ in model.tokenizer.calls)
+    assert model.calls[0][0] == [original]
+
+
+@pytest.mark.parametrize("prefix", ["query: ", "passage: "])
+@pytest.mark.parametrize("count", [512, 513])
+def test_preprocessed_boundary_preserves_limit(setup_backend, prefix, count):
+    backend, model, _, _ = setup_backend
+    model.tokenizer.count = count
+    text = "\n " + prefix + "Boundary content\t "
+    if count == 512:
+        assert backend.count_tokens(text) == 512
+        backend.encode([text])
+        assert model.calls[0][0] == [text]
+    else:
+        with pytest.raises(ValueError, match="512-token"):
+            backend.count_tokens(text)
+        with pytest.raises(ValueError, match="512-token"):
+            backend.encode([text])
+        assert model.calls == []
+    assert all(value == text.strip() for value, _ in model.tokenizer.calls)
+
+
+def test_preprocessing_does_not_change_original_chunk(setup_backend):
+    backend, model, _, _ = setup_backend
+    text = " \tMixed CASE \u0645\u0631\u062d\u0628\u0627\n "
+    chunk = TextChunk(4, 12, 12 + len(text), text)
+    result = EmbeddingService(lambda: backend).embed_chunks([chunk])[0]
+    assert result.chunk is chunk
+    assert result.chunk.text == text
+    assert (result.chunk.start_char, result.chunk.end_char) == (12, 12 + len(text))
+    assert model.calls[0][0] == ["passage: " + text]

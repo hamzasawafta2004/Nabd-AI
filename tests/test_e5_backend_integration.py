@@ -20,22 +20,33 @@ pytestmark = pytest.mark.skipif(
 )
 
 
-def _token_ids(tokenizer, text):
-    return tokenizer(
-        text, add_special_tokens=True, truncation=False, padding=False
+def _token_ids(model, text):
+    # Independently mirror the installed Transformer.tokenize preprocessing.
+    # Do not use adapter preprocessing or the truncating model.tokenize here.
+    prepared = text.strip()
+    if model[0].do_lower_case:
+        prepared = prepared.lower()
+    return model.tokenizer(
+        prepared, add_special_tokens=True, truncation=False, padding=False
     )["input_ids"]
 
 
-def _boundary_texts(tokenizer, prefix):
-    # Measure real tokens; do not equate characters or words with tokens.
-    found = {}
-    for count in range(1, 1025):
-        text = prefix + "hello " * count
-        length = len(_token_ids(tokenizer, text))
-        if length in (512, 513):
-            found[length] = text
-        if len(found) == 2:
-            return found[512], found[513]
+def _boundary_texts(model, prefix):
+    # A repeated word may add multiple subword tokens and skip a boundary.
+    # Try a fixed set of English words, measuring their increment in context.
+    # At most four tokenizations per candidate; verify full texts independently.
+    for word in ("the", "a", "cat", "dog", "test", "book"):
+        first = len(_token_ids(model, prefix + word))
+        second = len(_token_ids(model, prefix + word + " " + word))
+        if second - first != 1 or not 1 <= first <= 512:
+            continue
+        accepted = prefix + " ".join([word] * (1 + 512 - first))
+        rejected = accepted + " " + word
+        if (
+            len(_token_ids(model, accepted)) == 512
+            and len(_token_ids(model, rejected)) == 513
+        ):
+            return accepted, rejected
     pytest.fail("Could not construct measured 512/513-token E5 fixtures.")
 
 
@@ -128,11 +139,14 @@ def test_local_cpu_e5_integration(monkeypatch, record_property):
     def checked_tokenize(texts, **kwargs):
         features = original_tokenize(texts, **kwargs)
         for index, text in enumerate(texts):
-            expected = _token_ids(model.tokenizer, text)
+            expected = _token_ids(model, text)
             actual = features["input_ids"][index][
                 features["attention_mask"][index].bool()
             ].tolist()
             assert actual == expected, "Encoding tokenization differs from preflight."
+            # Compare every token against an independent, untruncated sequence,
+            # so dropping content-bearing tokens cannot satisfy this assertion.
+            assert backend.count_tokens(text) == len(expected)
             assert len(expected) <= 512
             observed.append(text)
         return features
@@ -157,19 +171,21 @@ def test_local_cpu_e5_integration(monkeypatch, record_property):
     )
 
     for prefix in ("query: ", "passage: "):
-        accepted, rejected = _boundary_texts(model.tokenizer, prefix)
+        accepted, rejected = _boundary_texts(model, prefix)
         assert backend.count_tokens(accepted) == 512
         assert len(backend.encode([accepted])[0]) == 384
         # Also exercise whitespace at the model's exact encoding boundary.
         surrounded = " \t" + accepted + "\n "
-        if len(_token_ids(model.tokenizer, surrounded)) != 512:
+        if len(_token_ids(model, surrounded)) != 512:
             pytest.fail("Whitespace changed the measured E5 boundary fixture.")
         backend.encode([surrounded])
         before = len(observed)
-        with pytest.raises(ValueError, match="512-token"):
-            backend.count_tokens(rejected)
-        with pytest.raises(ValueError, match="512-token"):
-            backend.encode([rejected])
+        for oversized in (rejected, " \t" + rejected + "\n "):
+            assert len(_token_ids(model, oversized)) == 513
+            with pytest.raises(ValueError, match="512-token"):
+                backend.count_tokens(oversized)
+            with pytest.raises(ValueError, match="512-token"):
+                backend.encode([oversized])
         assert len(observed) == before
     assert len(loaded) == 1
     assert model.max_seq_length == 512
