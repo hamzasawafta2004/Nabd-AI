@@ -21,3 +21,6 @@ Thumbs.db
 # Local project data
 data/
 /models/
+
+# Local LLM runtime binaries
+/runtime/
