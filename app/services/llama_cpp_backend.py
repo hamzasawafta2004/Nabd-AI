@@ -1,10 +1,14 @@
 """Local-only llama.cpp HTTP adapter; the caller manages server and model.
 
-No authentication, readiness guarantee, token budgeting, or prompt truncation is
-provided. Configure thinking mode in the runtime/chat template in a later task;
-this adapter never inserts /no_think or rewrites messages. Server-side context
-handling must be configured separately. The timeout bounds socket operations,
-not total generation time. Responses are limited to 4 MiB of JSON.
+Mandatory preflight uses behavior manually verified for llama.cpp b12248 and
+the local Qwen3 setup, not a universal template/tokenization guarantee. Any
+model, runtime, chat-template, thinking-mode, or server-setting change requires
+compatibility revalidation. The configured context window MUST match the actual
+server slot (2048 in the tested setup); it is not inferred or auto-verified.
+Thinking output consumes generation tokens too. A budget check cannot guarantee
+completion or correctness. No authentication, readiness guarantee, or truncation
+is provided. No /no_think is inserted. The timeout bounds socket operations, not
+total generation time. Each JSON response is limited to 4 MiB.
 """
 
 import json
@@ -57,9 +61,9 @@ def _destination(base_url: str) -> tuple[str, int]:
 
 
 class LlamaCppBackend:
-    """Implement LLMBackend with one fresh, closed connection per generation.
+    """Implement LLMBackend with one fresh, closed connection per HTTP request.
 
-    Use LLMService(lambda: LlamaCppBackend(model=...)) for lazy integration.
+    Supply model and context_window_tokens explicitly for lazy LLMService use.
     Direct calls also validate the existing provider input contract. Expected
     HTTP/JSON failures become LLMError, compatible with LLMService sanitization.
     No proxy, redirect, retry, persistent session, or environment lookup is used.
@@ -69,12 +73,15 @@ class LlamaCppBackend:
         self,
         *,
         model: str,
+        context_window_tokens: int,
         base_url: str = "http://127.0.0.1:18080",
         timeout: float = 120.0,
     ) -> None:
         self._host, self._port = _destination(base_url)
         if not isinstance(model, str) or not model.strip():
             raise ValueError("Model identifier must be a nonblank string.")
+        if type(context_window_tokens) is not int or context_window_tokens < 1:
+            raise ValueError("Context window must be a positive integer.")
         if (
             isinstance(timeout, bool)
             or not isinstance(timeout, (int, float))
@@ -84,6 +91,7 @@ class LlamaCppBackend:
             raise ValueError("Timeout must be finite and within (0, 3600] seconds.")
         self._model = model
         self._timeout = timeout
+        self._context_window_tokens = context_window_tokens
 
     def generate(
         self,
@@ -131,6 +139,48 @@ class LlamaCppBackend:
             "max_tokens": config.max_new_tokens,
             "stream": False,
         }
+        self._preflight(payload["messages"], config.max_new_tokens)
+        data = self._post_json("/v1/chat/completions", payload)
+        choices = data.get("choices")
+        if not isinstance(choices, list) or not choices:
+            raise LLMError("Invalid local LLM response.")
+        first = choices[0]
+        message = first.get("message") if isinstance(first, dict) else None
+        content = message.get("content") if isinstance(message, dict) else None
+        if not isinstance(content, str) or not content.strip():
+            raise LLMError("Invalid local LLM response.")
+        return LLMResponse(content)
+
+    def _preflight(self, messages: list[dict[str, str]], output_tokens: int) -> None:
+        try:
+            template = self._post_json("/apply-template", {"messages": messages})
+            prompt = template.get("prompt")
+            if not isinstance(prompt, str) or not prompt.strip():
+                raise LLMError("Local LLM preflight unavailable.")
+            tokenized = self._post_json(
+                "/tokenize",
+                {"content": prompt, "add_special": False, "parse_special": True},
+            )
+            tokens = tokenized.get("tokens")
+            # IDs are nonnegative signed-32-bit llama token identifiers. This
+            # checks representation, not vocabulary membership. Byte bounds
+            # limit array size; over-budget arrays are rejected below.
+            if (
+                not isinstance(tokens, list)
+                or not tokens
+                or any(
+                    type(token) is not int or not 0 <= token < 2**31
+                    for token in tokens
+                )
+            ):
+                raise LLMError("Local LLM preflight unavailable.")
+        except LLMError:
+            raise LLMError("Local LLM preflight unavailable.") from None
+        if len(tokens) + output_tokens > self._context_window_tokens:
+            raise LLMError("Local LLM token budget exceeded.")
+
+    def _post_json(self, path: str, payload: dict) -> dict:
+        """Internal fixed endpoints share bounded, proxy-free HTTP protections."""
         connection = None
         try:
             body = json.dumps(payload, ensure_ascii=False, allow_nan=False).encode(
@@ -138,7 +188,7 @@ class LlamaCppBackend:
             )
             connection = HTTPConnection(self._host, self._port, timeout=self._timeout)
             connection.request(
-                "POST", "/v1/chat/completions", body=body,
+                "POST", path, body=body,
                 headers={
                     "Content-Type": "application/json",
                     "Accept": "application/json",
@@ -163,12 +213,4 @@ class LlamaCppBackend:
 
         if not isinstance(data, dict):
             raise LLMError("Invalid local LLM response.")
-        choices = data.get("choices")
-        if not isinstance(choices, list) or not choices:
-            raise LLMError("Invalid local LLM response.")
-        first = choices[0]
-        message = first.get("message") if isinstance(first, dict) else None
-        content = message.get("content") if isinstance(message, dict) else None
-        if not isinstance(content, str) or not content.strip():
-            raise LLMError("Invalid local LLM response.")
-        return LLMResponse(content)
+        return data
