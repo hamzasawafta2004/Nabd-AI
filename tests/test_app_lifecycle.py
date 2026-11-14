@@ -1,0 +1,204 @@
+"""Factory and dependency tests; no real inference services are required."""
+
+import builtins
+import importlib.util
+import socket
+import subprocess
+import threading
+from pathlib import Path
+from typing import Annotated
+
+import pytest
+from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi.testclient import TestClient
+
+from app.api.chat import router as chat_router
+from app.api.dependencies import get_resources
+from app.api.documents import router as documents_router
+from app.api.echo import router as echo_router
+from app.api.health import router as health_router
+from app.core.resources import AppResources
+from app.main import app, create_app, get_app_name
+
+
+def test_app_instances_own_independent_disabled_resources():
+    first, second = create_app(), create_app()
+    assert isinstance(app, FastAPI)
+    containers = (app.state.resources, first.state.resources, second.state.resources)
+    assert all(isinstance(item, AppResources) for item in containers)
+    assert all(item.enabled is False for item in containers)
+    assert len({id(item) for item in containers}) == 3
+    first.state.resources.enabled = True
+    assert second.state.resources.enabled is False
+    assert app.state.resources.enabled is False
+
+
+def test_accessor_uses_request_application():
+    for application in (create_app(), create_app()):
+        request = Request({"type": "http", "app": application})
+        assert get_resources(request) is application.state.resources
+
+
+@pytest.mark.parametrize("invalid", [None, {}, "PRIVATE_INTERNAL_VALUE", object()])
+def test_invalid_resources_have_generic_failure(invalid):
+    application = create_app()
+    application.state.resources = invalid
+    with pytest.raises(HTTPException) as error:
+        get_resources(Request({"type": "http", "app": application}))
+    assert error.value.status_code == 503
+    assert error.value.detail == "Application resources are unavailable."
+
+
+def test_missing_resources_have_generic_failure():
+    application = FastAPI()
+    with pytest.raises(HTTPException) as error:
+        get_resources(Request({"type": "http", "app": application}))
+    assert error.value.status_code == 503
+    assert error.value.detail == "Application resources are unavailable."
+
+
+def test_dependency_overrides_are_app_scoped():
+    first, second = create_app(), create_app()
+    seen = []
+
+    def probe(resources: Annotated[AppResources, Depends(get_resources)]):
+        seen.append(resources)
+        return {"enabled": resources.enabled}
+
+    # Routes exist only on these test-created apps, never on the exported app.
+    first.add_api_route("/_test/resources", probe)
+    second.add_api_route("/_test/resources", probe)
+    fake = AppResources(enabled=True)
+    first.dependency_overrides[get_resources] = lambda: fake
+    try:
+        with TestClient(first) as client:
+            assert client.get("/_test/resources").json() == {"enabled": True}
+        with TestClient(second) as client:
+            assert client.get("/_test/resources").json() == {"enabled": False}
+        assert seen[0] is fake
+        assert seen[1] is second.state.resources
+        assert first.state.resources.enabled is False
+        assert get_resources not in second.dependency_overrides
+        assert get_resources not in app.dependency_overrides
+    finally:
+        first.dependency_overrides.clear()
+
+
+def test_factory_preserves_route_order_and_full_openapi_contract():
+    # Reproduce the pre-factory registration as an independent schema baseline.
+    baseline = FastAPI(title=get_app_name())
+    for router in (health_router, echo_router, documents_router, chat_router):
+        baseline.include_router(router)
+    application = create_app()
+    def direct_routes(instance):
+        return [
+            (route.path, route.methods) for route in instance.routes
+            if hasattr(route, "path") and hasattr(route, "methods")
+        ]
+
+    assert direct_routes(application) == direct_routes(baseline)
+    assert application.openapi() == baseline.openapi()
+    assert app.openapi() == application.openapi()
+    paths = application.openapi()["paths"]
+    assert list(paths) == ["/health", "/echo", "/documents", "/chat"]
+    # Included-router wrappers need not expose path/methods. Check their actual
+    # public path operations too, so filtering wrappers cannot hide differences.
+    assert [(path, tuple(operations)) for path, operations in paths.items()] == [
+        ("/health", ("get",)), ("/echo", ("post",)),
+        ("/documents", ("post",)), ("/chat", ("post",)),
+    ]
+    assert set(paths["/chat"]["post"]["responses"]) == {"422", "503"}
+
+
+@pytest.mark.parametrize("use_exported_app", [False, True])
+def test_factory_and_exported_app_keep_api_behavior(use_exported_app):
+    application = app if use_exported_app else create_app()
+    with TestClient(application) as client:
+        health = client.get("/health")
+        assert health.status_code == 200
+        assert health.json() == {"status": "ok"}
+        echo = client.post("/echo", json={"message": "Hello"})
+        assert echo.status_code == 200
+        assert echo.json() == {"reply": "You said: Hello"}
+        document = client.post(
+            "/documents", files={"file": ("notes.txt", b"Synthetic text")}
+        )
+        assert document.status_code == 200
+        assert document.json() == {
+            "filename": "notes.txt", "type": "text/plain", "size": 14
+        }
+        chat = client.post("/chat", json={"message": "PRIVATE_QUESTION"})
+        assert chat.status_code == 503
+        assert chat.json() == {"detail": "Chat service is not available yet."}
+        invalid_chat = client.post("/chat", json={"message": " "})
+        assert invalid_chat.status_code == 422
+        assert invalid_chat.json() == {"detail": "Invalid chat request."}
+        for path in ("/echo", "/documents"):
+            invalid = client.post(path)
+            assert invalid.status_code == 422
+            assert isinstance(invalid.json()["detail"], list)
+        missing = client.get("/does-not-exist")
+        assert missing.status_code == 404
+        assert missing.json() == {"detail": "Not Found"}
+        assert client.get("/docs").status_code == 200
+
+
+def test_import_creation_and_lifecycle_do_not_load_services_or_connect(monkeypatch):
+    original_import = builtins.__import__
+
+    def guarded_import(name, *args, **kwargs):
+        if name == "app.services" or name.startswith("app.services.") or (
+            name.split(".")[0] in {"torch", "transformers", "sentence_transformers"}
+        ):
+            pytest.fail("Application lifecycle must not import inference services.")
+        return original_import(name, *args, **kwargs)
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("Application lifecycle must not connect or launch processes.")
+
+    # Windows builds asyncio's internal socketpair using socket.connect.
+    # Permit only calls made inside the original socketpair implementation,
+    # on that same thread. This does not allow arbitrary loopback connections.
+    internal_socketpair = threading.local()
+    original_socketpair = socket.socketpair
+
+    def allowed_socketpair(*args, **kwargs):
+        previous = getattr(internal_socketpair, "active", False)
+        internal_socketpair.active = True
+        try:
+            return original_socketpair(*args, **kwargs)
+        finally:
+            internal_socketpair.active = previous
+
+    def guard_socket_call(original):
+        def guarded(*args, **kwargs):
+            if getattr(internal_socketpair, "active", False):
+                return original(*args, **kwargs)
+            return forbidden(*args, **kwargs)
+        return guarded
+
+    monkeypatch.setattr(builtins, "__import__", guarded_import)
+    monkeypatch.setattr(socket, "socketpair", allowed_socketpair)
+    for target, name in (
+        (socket, "create_connection"), (socket, "getaddrinfo"),
+        (socket.socket, "connect"), (socket.socket, "connect_ex"),
+    ):
+        monkeypatch.setattr(target, name, guard_socket_call(getattr(target, name)))
+    monkeypatch.setattr(subprocess, "Popen", forbidden)
+    # Execute the entrypoint as an isolated module when this test is run,
+    # without reloading or replacing the app imported by other test modules.
+    path = Path(__file__).resolve().parents[1] / "app" / "main.py"
+    spec = importlib.util.spec_from_file_location("_nabd_factory_test", path)
+    assert spec is not None and spec.loader is not None
+    isolated = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(isolated)
+    assert isinstance(isolated.app, FastAPI)
+    for application in (isolated.app, isolated.create_app()):
+        resources = application.state.resources
+        assert resources.enabled is False
+        with TestClient(application) as client:
+            assert application.state.resources is resources
+            assert client.get("/health").json() == {"status": "ok"}
+            assert resources.enabled is False
+        assert application.state.resources is resources
+        assert resources.enabled is False
