@@ -13,7 +13,10 @@ from app.services.llm_provider import (
     LLMGenerationConfig,
     LLMMessage,
     LLMResponse,
+    LLMResponseError,
     LLMService,
+    LLMTokenBudgetError,
+    LLMTransportError,
 )
 
 
@@ -352,7 +355,9 @@ def test_exact_budget_and_actual_output_reservation(
         assert payload["max_tokens"] == output_tokens
         assert len(connections) == 3
     else:
-        with pytest.raises(LLMError, match="^Local LLM token budget exceeded\\.$"):
+        with pytest.raises(
+            LLMTokenBudgetError, match="^Local LLM token budget exceeded\\.$"
+        ):
             backend.generate(messages, config=config)
         assert len(connections) == 2
         assert all(c.path != "/v1/chat/completions" for c in connections)
@@ -492,4 +497,88 @@ def test_completion_transport_errors_after_preflight(monkeypatch, error_type):
     with pytest.raises(LLMError, match="^Local LLM request failed\\.$"):
         generate(adapter.LlamaCppBackend(model="alias", context_window_tokens=2048))
     assert len(connections) == 3
+    assert all(c.closed for c in connections)
+
+
+@pytest.mark.parametrize("path", [
+    "/apply-template", "/tokenize", "/v1/chat/completions",
+])
+@pytest.mark.parametrize("failure", [
+    ConnectionRefusedError, TimeoutError, HTTPException, 302, 400, 503,
+])
+def test_transport_category_at_each_endpoint(monkeypatch, path, failure, caplog):
+    options = (
+        {"status": failure} if isinstance(failure, int)
+        else {"error": failure("PRIVATE diagnostics /internal/path")}
+    )
+    connections = transport(monkeypatch, path=path, **options)
+    with pytest.raises(LLMTransportError) as error:
+        generate(adapter.LlamaCppBackend(model="alias", context_window_tokens=2048))
+    expected = (
+        "Local LLM request failed." if path == "/v1/chat/completions"
+        else "Local LLM preflight unavailable."
+    )
+    assert str(error.value) == expected
+    assert connections[-1].path == path
+    assert all(c.closed for c in connections)
+    assert "PRIVATE" not in caplog.text
+
+
+@pytest.mark.parametrize("path", [
+    "/apply-template", "/tokenize", "/v1/chat/completions",
+])
+@pytest.mark.parametrize("raw", [b"PRIVATE invalid JSON", b"\xff", b"[]", b"{}"])
+def test_response_category_at_each_endpoint(monkeypatch, path, raw, caplog):
+    connections = transport(monkeypatch, path=path, raw=raw)
+    with pytest.raises(LLMResponseError) as error:
+        generate(adapter.LlamaCppBackend(model="alias", context_window_tokens=2048))
+    if path != "/v1/chat/completions":
+        assert str(error.value) == "Local LLM preflight unavailable."
+    elif raw in (b"PRIVATE invalid JSON", b"\xff"):
+        assert str(error.value) == "Local LLM request failed."
+    else:
+        assert str(error.value) == "Invalid local LLM response."
+    assert connections[-1].path == path
+    assert all(c.closed for c in connections)
+    assert "PRIVATE" not in caplog.text
+
+
+@pytest.mark.parametrize("path, raw", [
+    ("/apply-template", b'{"prompt":42}'),
+    ("/tokenize", b'{"tokens":[true]}'),
+    ("/tokenize", b'{"tokens":[]}'),
+    ("/v1/chat/completions", b'{"choices":[]}'),
+    ("/v1/chat/completions", b'{"choices":[{"message":{"content":" "}}]}'),
+])
+def test_invalid_payload_category_survives_service(monkeypatch, path, raw):
+    connections = transport(monkeypatch, path=path, raw=raw)
+    service = LLMService(lambda: adapter.LlamaCppBackend(
+        model="alias", context_window_tokens=2048
+    ))
+    with pytest.raises(LLMResponseError, match="^LLM generation failed\\.$"):
+        service.generate([LLMMessage("user", "PRIVATE prompt")])
+    assert connections[-1].path == path
+
+
+@pytest.mark.parametrize("path", [
+    "/apply-template", "/tokenize", "/v1/chat/completions",
+])
+def test_oversized_response_has_response_category(monkeypatch, path):
+    monkeypatch.setattr(adapter, "_MAX_RESPONSE_BYTES", 100)
+    connections = transport(monkeypatch, path=path, raw=b"x" * 101)
+    with pytest.raises(LLMResponseError):
+        generate(adapter.LlamaCppBackend(model="alias", context_window_tokens=2048))
+    assert connections[-1].path == path
+    assert connections[-1].read_size == 101
+    assert all(c.closed for c in connections)
+
+
+@pytest.mark.parametrize("error_type", [TypeError, AttributeError])
+def test_adapter_does_not_wrap_programming_errors(monkeypatch, error_type):
+    original = error_type("Synthetic programming defect")
+    connections = transport(monkeypatch, path="/tokenize", error=original)
+    with pytest.raises(error_type) as error:
+        generate(adapter.LlamaCppBackend(model="alias", context_window_tokens=2048))
+    assert error.value is original
+    assert connections[-1].path == "/tokenize"
     assert all(c.closed for c in connections)

@@ -11,7 +11,14 @@ from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 from app.services import retrieval_pipeline
 from app.services.context_assembly import assemble_context
 from app.services.embeddings import EmbeddingError, EmbeddingService
-from app.services.llm_provider import LLMError, LLMResponse, LLMService
+from app.services.llm_provider import (
+    LLMError,
+    LLMResponse,
+    LLMResponseError,
+    LLMService,
+    LLMTokenBudgetError,
+    LLMTransportError,
+)
 from app.services.rag_answer import RAGAnswerService
 from app.services.rag_prompt import build_rag_messages
 from app.services.retrieval_pipeline import RetrievalPipeline
@@ -280,3 +287,38 @@ def test_answer_does_not_access_files_or_start_processes(setup_services, monkeyp
         patch.setattr(subprocess, "Popen", forbidden)
         answer = service.answer("Synthetic question")
     assert answer.status == "generated"
+
+
+@pytest.mark.parametrize("error_type", [
+    LLMTokenBudgetError, LLMTransportError, LLMResponseError,
+])
+def test_typed_backend_errors_survive_service_and_rag_wrappers(error_type, caplog):
+    class FailingBackend:
+        def generate(self, messages, *, config):
+            raise error_type("PRIVATE prompt response /internal/path")
+
+    service = RAGAnswerService(
+        FixedPipeline([result("PRIVATE evidence")]), LLMService(FailingBackend)
+    )
+    with pytest.raises(LLMError) as error:
+        service.answer("PRIVATE question")
+    assert type(error.value) is error_type
+    assert str(error.value) == "RAG generation failed."
+    assert error.value.__suppress_context__
+    assert "PRIVATE" not in caplog.text
+
+
+@pytest.mark.parametrize("error_type", [TypeError, AttributeError])
+def test_generation_programming_errors_are_not_wrapped(error_type):
+    original = error_type("Synthetic programming defect")
+
+    class BrokenBackend:
+        def generate(self, messages, *, config):
+            raise original
+
+    service = RAGAnswerService(
+        FixedPipeline([result("Evidence")]), LLMService(BrokenBackend)
+    )
+    with pytest.raises(error_type) as error:
+        service.answer("Question")
+    assert error.value is original

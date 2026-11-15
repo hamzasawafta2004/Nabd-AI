@@ -35,6 +35,18 @@ class LLMError(Exception):
     """A safe generation or backend initialization failure."""
 
 
+class LLMTokenBudgetError(LLMError):
+    """Verified prompt and output reservation exceed the context window."""
+
+
+class LLMTransportError(LLMError):
+    """HTTP exchange failed; this does not imply retryability."""
+
+
+class LLMResponseError(LLMError):
+    """The backend response violates the expected response contract."""
+
+
 class LLMBackend(Protocol):
     """Adapters translate provider-specific operational failures to LLMError.
 
@@ -69,6 +81,14 @@ class LLMService:
         if self._backend is None:
             try:
                 backend = self._backend_factory()
+            except LLMTokenBudgetError:
+                raise LLMTokenBudgetError(
+                    "LLM backend initialization failed."
+                        ) from None
+            except LLMTransportError:
+                raise LLMTransportError("LLM backend initialization failed.") from None
+            except LLMResponseError:
+                raise LLMResponseError("LLM backend initialization failed.") from None
             except (LLMError, OSError, RuntimeError, ValueError):
                 raise LLMError("LLM backend initialization failed.") from None
             if not callable(getattr(backend, "generate", None)):
@@ -120,6 +140,12 @@ class LLMService:
         backend = self._get_backend()
         try:
             response = backend.generate(snapshot, config=config)
+        except LLMTokenBudgetError:
+            raise LLMTokenBudgetError("LLM generation failed.") from None
+        except LLMTransportError:
+            raise LLMTransportError("LLM generation failed.") from None
+        except LLMResponseError:
+            raise LLMResponseError("LLM generation failed.") from None
         except (LLMError, OSError, RuntimeError, ValueError):
             raise LLMError("LLM generation failed.") from None
         if (
@@ -127,5 +153,5 @@ class LLMService:
             or not isinstance(response.text, str)
             or not response.text.strip()
         ):
-            raise LLMError("Invalid LLM response.")
+            raise LLMResponseError("Invalid LLM response.")
         return response

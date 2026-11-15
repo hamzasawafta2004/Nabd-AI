@@ -22,6 +22,9 @@ from app.services.llm_provider import (
     LLMGenerationConfig,
     LLMMessage,
     LLMResponse,
+    LLMResponseError,
+    LLMTokenBudgetError,
+    LLMTransportError,
 )
 
 _MAX_RESPONSE_BYTES = 4 * 1024 * 1024
@@ -143,12 +146,12 @@ class LlamaCppBackend:
         data = self._post_json("/v1/chat/completions", payload)
         choices = data.get("choices")
         if not isinstance(choices, list) or not choices:
-            raise LLMError("Invalid local LLM response.")
+            raise LLMResponseError("Invalid local LLM response.")
         first = choices[0]
         message = first.get("message") if isinstance(first, dict) else None
         content = message.get("content") if isinstance(message, dict) else None
         if not isinstance(content, str) or not content.strip():
-            raise LLMError("Invalid local LLM response.")
+            raise LLMResponseError("Invalid local LLM response.")
         return LLMResponse(content)
 
     def _preflight(self, messages: list[dict[str, str]], output_tokens: int) -> None:
@@ -156,7 +159,7 @@ class LlamaCppBackend:
             template = self._post_json("/apply-template", {"messages": messages})
             prompt = template.get("prompt")
             if not isinstance(prompt, str) or not prompt.strip():
-                raise LLMError("Local LLM preflight unavailable.")
+                raise LLMResponseError("Local LLM preflight unavailable.")
             tokenized = self._post_json(
                 "/tokenize",
                 {"content": prompt, "add_special": False, "parse_special": True},
@@ -173,11 +176,17 @@ class LlamaCppBackend:
                     for token in tokens
                 )
             ):
-                raise LLMError("Local LLM preflight unavailable.")
+                raise LLMResponseError("Local LLM preflight unavailable.")
+        except LLMTokenBudgetError:
+            raise LLMTokenBudgetError("Local LLM preflight unavailable.") from None
+        except LLMTransportError:
+            raise LLMTransportError("Local LLM preflight unavailable.") from None
+        except LLMResponseError:
+            raise LLMResponseError("Local LLM preflight unavailable.") from None
         except LLMError:
             raise LLMError("Local LLM preflight unavailable.") from None
         if len(tokens) + output_tokens > self._context_window_tokens:
-            raise LLMError("Local LLM token budget exceeded.")
+            raise LLMTokenBudgetError("Local LLM token budget exceeded.")
 
     def _post_json(self, path: str, payload: dict) -> dict:
         """Internal fixed endpoints share bounded, proxy-free HTTP protections."""
@@ -197,12 +206,17 @@ class LlamaCppBackend:
             response = connection.getresponse()
             # http.client does not follow redirects; reject every non-200 status.
             if response.status != 200:
-                raise LLMError("Local LLM request failed.")
+                raise LLMTransportError("Local LLM request failed.")
             raw = response.read(_MAX_RESPONSE_BYTES + 1)
             if len(raw) > _MAX_RESPONSE_BYTES:
-                raise LLMError("Invalid local LLM response.")
-            data = json.loads(raw.decode("utf-8"))
-        except (OSError, HTTPException, ValueError, RecursionError):
+                raise LLMResponseError("Invalid local LLM response.")
+            try:
+                data = json.loads(raw.decode("utf-8"))
+            except (ValueError, RecursionError):
+                raise LLMResponseError("Local LLM request failed.") from None
+        except (OSError, HTTPException):
+            raise LLMTransportError("Local LLM request failed.") from None
+        except (ValueError, RecursionError):
             raise LLMError("Local LLM request failed.") from None
         finally:
             if connection is not None:
@@ -212,5 +226,5 @@ class LlamaCppBackend:
                     pass
 
         if not isinstance(data, dict):
-            raise LLMError("Invalid local LLM response.")
+            raise LLMResponseError("Invalid local LLM response.")
         return data

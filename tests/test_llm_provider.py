@@ -9,7 +9,10 @@ from app.services.llm_provider import (
     LLMGenerationConfig,
     LLMMessage,
     LLMResponse,
+    LLMResponseError,
     LLMService,
+    LLMTokenBudgetError,
+    LLMTransportError,
 )
 
 
@@ -182,7 +185,7 @@ def test_operational_errors_are_sanitized(stage, error_type, caplog):
      LLMResponse(b"PRIVATE_OUTPUT")],
 )
 def test_invalid_backend_response(response):
-    with pytest.raises(LLMError, match="^Invalid LLM response\\.$"):
+    with pytest.raises(LLMResponseError, match="^Invalid LLM response\\.$"):
         LLMService(lambda: FakeBackend(response)).generate(
             [LLMMessage("user", "Synthetic request")]
         )
@@ -199,3 +202,48 @@ def test_service_instances_are_independent_and_do_not_log(caplog):
     assert "PRIVATE" not in caplog.text
     assert "PRIVATE" not in repr(messages)
     assert "PRIVATE" not in repr(first.response)
+
+
+@pytest.mark.parametrize("error_type", [
+    LLMTokenBudgetError, LLMTransportError, LLMResponseError,
+])
+@pytest.mark.parametrize("stage", ["initialization", "generation"])
+def test_typed_errors_preserve_category_and_safe_message(error_type, stage, caplog):
+    class FailingBackend:
+        def generate(self, messages, *, config):
+            raise error_type("PRIVATE prompt response /internal/path")
+
+    def factory():
+        if stage == "initialization":
+            raise error_type("PRIVATE initialization")
+        return FailingBackend()
+
+    with pytest.raises(LLMError) as error:
+        LLMService(factory).generate([LLMMessage("user", "PRIVATE prompt")])
+    assert type(error.value) is error_type
+    expected = (
+        "LLM backend initialization failed."
+        if stage == "initialization" else "LLM generation failed."
+    )
+    assert str(error.value) == expected
+    assert error.value.__suppress_context__
+    assert "PRIVATE" not in caplog.text
+
+
+@pytest.mark.parametrize("error_type", [TypeError, AttributeError])
+@pytest.mark.parametrize("stage", ["initialization", "generation"])
+def test_programming_errors_are_not_wrapped(error_type, stage):
+    original = error_type("Synthetic programming defect")
+
+    class BrokenBackend:
+        def generate(self, messages, *, config):
+            raise original
+
+    def factory():
+        if stage == "initialization":
+            raise original
+        return BrokenBackend()
+
+    with pytest.raises(error_type) as error:
+        LLMService(factory).generate([LLMMessage("user", "Request")])
+    assert error.value is original

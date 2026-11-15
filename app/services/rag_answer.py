@@ -12,7 +12,13 @@ from typing import Literal
 
 from app.services.context_assembly import ContextAssembly, assemble_context
 from app.services.embeddings import EmbeddingError
-from app.services.llm_provider import LLMError, LLMService
+from app.services.llm_provider import (
+    LLMError,
+    LLMResponseError,
+    LLMService,
+    LLMTokenBudgetError,
+    LLMTransportError,
+)
 from app.services.rag_prompt import build_rag_messages
 from app.services.retrieval_pipeline import RetrievalPipeline
 from app.services.semantic_retrieval import RetrievalResult
@@ -112,6 +118,12 @@ class RAGAnswerService:
         messages = build_rag_messages(question, assembly)
         try:
             response = self._llm_service.generate(messages)
+        except LLMTokenBudgetError:
+            raise LLMTokenBudgetError("RAG generation failed.") from None
+        except LLMTransportError:
+            raise LLMTransportError("RAG generation failed.") from None
+        except LLMResponseError:
+            raise LLMResponseError("RAG generation failed.") from None
         except (LLMError, OSError, RuntimeError):
             raise LLMError("RAG generation failed.") from None
         return RAGAnswer(
