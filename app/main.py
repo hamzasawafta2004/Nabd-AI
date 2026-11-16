@@ -1,5 +1,7 @@
 """Minimal Nabd AI application entry point."""
 
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI, Request
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
@@ -19,9 +21,18 @@ def get_app_name() -> str:
 
 
 def create_app() -> FastAPI:
-    """Create an independent app without initializing inference services."""
-    application = FastAPI(title=get_app_name())
-    application.state.resources = AppResources()
+    """Create an independent app; a completed lifespan never reopens resources."""
+    resources = AppResources()
+
+    @asynccontextmanager
+    async def lifespan(_application: FastAPI):
+        try:
+            yield
+        finally:
+            resources.close()
+
+    application = FastAPI(title=get_app_name(), lifespan=lifespan)
+    application.state.resources = resources
     application.include_router(health_router)
     application.include_router(echo_router)
     application.include_router(documents_router)

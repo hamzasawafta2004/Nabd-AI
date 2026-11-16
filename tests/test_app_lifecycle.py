@@ -19,6 +19,7 @@ from app.api.echo import router as echo_router
 from app.api.health import router as health_router
 from app.core.resources import AppResources
 from app.main import app, create_app, get_app_name
+from app.services.document_registry import DocumentRegistry, RegistryClosedError
 
 
 def test_app_instances_own_independent_disabled_resources():
@@ -28,6 +29,8 @@ def test_app_instances_own_independent_disabled_resources():
     assert all(isinstance(item, AppResources) for item in containers)
     assert all(item.enabled is False for item in containers)
     assert len({id(item) for item in containers}) == 3
+    assert all(isinstance(item.registry, DocumentRegistry) for item in containers)
+    assert len({id(item.registry) for item in containers}) == 3
     first.state.resources.enabled = True
     assert second.state.resources.enabled is False
     assert app.state.resources.enabled is False
@@ -147,7 +150,15 @@ def test_import_creation_and_lifecycle_do_not_load_services_or_connect(monkeypat
     original_import = builtins.__import__
 
     def guarded_import(name, *args, **kwargs):
-        if name == "app.services" or name.startswith("app.services.") or (
+        fromlist = args[2] if len(args) > 2 else kwargs.get("fromlist", ())
+        forbidden_service = (
+            name.startswith("app.services.")
+            and name != "app.services.document_registry"
+        ) or (
+            name == "app.services"
+            and any(item != "document_registry" for item in (fromlist or ()))
+        )
+        if forbidden_service or (
             name.split(".")[0] in {"torch", "transformers", "sentence_transformers"}
         ):
             pytest.fail("Application lifecycle must not import inference services.")
@@ -202,3 +213,113 @@ def test_import_creation_and_lifecycle_do_not_load_services_or_connect(monkeypat
             assert resources.enabled is False
         assert application.state.resources is resources
         assert resources.enabled is False
+
+
+def test_shutdown_closes_only_owning_app_and_resources_close_is_idempotent():
+    first, second = create_app(), create_app()
+    first_registry = first.state.resources.registry
+    second_registry = second.state.resources.registry
+    with TestClient(first):
+        first_registry.create_session()
+        second_registry.create_session()
+    with pytest.raises(RegistryClosedError):
+        first_registry.create_session()
+    first.state.resources.close()
+    first.state.resources.close()
+    second_registry.create_session()
+    second.state.resources.close()
+
+
+def test_lifespan_closes_original_resources_if_state_is_replaced():
+    application = create_app()
+    owned = application.state.resources
+    replacement = AppResources()
+    with TestClient(application):
+        application.state.resources = replacement
+    with pytest.raises(RegistryClosedError):
+        owned.registry.create_session()
+    replacement.registry.create_session()
+    replacement.close()
+
+
+def test_client_exception_still_closes_registry():
+    application = create_app()
+    registry = application.state.resources.registry
+    with pytest.raises(RuntimeError, match="synthetic failure"):
+        with TestClient(application):
+            registry.create_session()
+            raise RuntimeError("synthetic failure")
+    with pytest.raises(RegistryClosedError):
+        registry.create_session()
+
+
+def test_second_lifespan_does_not_reopen_registry():
+    application = create_app()
+    registry = application.state.resources.registry
+    with TestClient(application):
+        registry.create_session()
+    with TestClient(application) as client:
+        assert application.state.resources.registry is registry
+        with pytest.raises(RegistryClosedError):
+            registry.create_session()
+        assert client.get("/health").json() == {"status": "ok"}
+    assert create_app().state.resources.registry is not registry
+
+
+def test_shutdown_revokes_new_leases_but_existing_lease_can_finish():
+    application = create_app()
+    registry = application.state.resources.registry
+    resource = object()
+    session = registry.create_session()
+    document = registry.prepare_document(session, lambda: resource)
+    with registry.lease(session, document) as held:
+        with TestClient(application):
+            assert held is resource
+        assert held is resource
+        with pytest.raises(RegistryClosedError):
+            registry.create_session()
+        with pytest.raises(RegistryClosedError):
+            with registry.lease(session, document):
+                pytest.fail("Closed registry must not grant leases.")
+        assert registry._occupied == 1
+    assert registry._occupied == 0
+
+
+def test_pending_preparation_cannot_publish_after_shutdown():
+    application = create_app()
+    registry = application.state.resources.registry
+    entered, release = threading.Event(), threading.Event()
+    errors = []
+    handles = []
+
+    def prepare():
+        entered.set()
+        if not release.wait(5):
+            raise RuntimeError("Preparation wait timed out.")
+        return object()
+
+    def worker(session):
+        try:
+            handles.append(registry.prepare_document(session, prepare))
+        except Exception as error:
+            errors.append(error)
+
+    thread = None
+    try:
+        with TestClient(application):
+            session = registry.create_session()
+            thread = threading.Thread(target=worker, args=(session,))
+            thread.start()
+            assert entered.wait(5)
+        assert registry._occupied == 1
+        with pytest.raises(RegistryClosedError):
+            registry.create_session()
+    finally:
+        release.set()
+        if thread is not None:
+            thread.join(5)
+    assert thread is not None and not thread.is_alive()
+    assert handles == []
+    assert len(errors) == 1 and isinstance(errors[0], RegistryClosedError)
+    assert registry._occupied == 0
+    assert registry._preparing == 0
