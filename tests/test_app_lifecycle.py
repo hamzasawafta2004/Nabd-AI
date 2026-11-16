@@ -18,6 +18,7 @@ from app.api.documents import router as documents_router
 from app.api.echo import router as echo_router
 from app.api.health import router as health_router
 from app.api.sessions import router as sessions_router
+from app.core.bounded_worker import BoundedWorker, WorkerClosedError
 from app.core.resources import AppResources
 from app.main import app, create_app, get_app_name
 from app.services.document_registry import DocumentRegistry, RegistryClosedError
@@ -32,6 +33,8 @@ def test_app_instances_own_independent_disabled_resources():
     assert len({id(item) for item in containers}) == 3
     assert all(isinstance(item.registry, DocumentRegistry) for item in containers)
     assert len({id(item.registry) for item in containers}) == 3
+    assert all(isinstance(item.worker, BoundedWorker) for item in containers)
+    assert len({id(item.worker) for item in containers}) == 3
     first.state.resources.enabled = True
     assert second.state.resources.enabled is False
     assert app.state.resources.enabled is False
@@ -231,9 +234,12 @@ def test_shutdown_closes_only_owning_app_and_resources_close_is_idempotent():
         second_registry.create_session()
     with pytest.raises(RegistryClosedError):
         first_registry.create_session()
+    with pytest.raises(WorkerClosedError):
+        first.state.resources.worker.submit(lambda: None)
     first.state.resources.close()
     first.state.resources.close()
     second_registry.create_session()
+    assert second.state.resources.worker.submit(lambda: 42).result(timeout=5) == 42
     second.state.resources.close()
 
 
@@ -245,7 +251,10 @@ def test_lifespan_closes_original_resources_if_state_is_replaced():
         application.state.resources = replacement
     with pytest.raises(RegistryClosedError):
         owned.registry.create_session()
+    with pytest.raises(WorkerClosedError):
+        owned.worker.submit(lambda: None)
     replacement.registry.create_session()
+    assert replacement.worker.submit(lambda: 1).result(timeout=5) == 1
     replacement.close()
 
 
@@ -258,6 +267,8 @@ def test_client_exception_still_closes_registry():
             raise RuntimeError("synthetic failure")
     with pytest.raises(RegistryClosedError):
         registry.create_session()
+    with pytest.raises(WorkerClosedError):
+        application.state.resources.worker.submit(lambda: None)
 
 
 def test_second_lifespan_does_not_reopen_registry():
@@ -269,8 +280,50 @@ def test_second_lifespan_does_not_reopen_registry():
         assert application.state.resources.registry is registry
         with pytest.raises(RegistryClosedError):
             registry.create_session()
+        with pytest.raises(WorkerClosedError):
+            application.state.resources.worker.submit(lambda: None)
         assert client.get("/health").json() == {"status": "ok"}
     assert create_app().state.resources.registry is not registry
+
+
+def test_close_order_and_worker_failure_preserves_original_error():
+    calls = []
+    original = RuntimeError("synthetic worker error")
+
+    class FailingWorker:
+        def close(self):
+            calls.append("worker")
+            raise original
+
+    class FakeRegistry:
+        def close(self):
+            calls.append("registry")
+
+    resources = AppResources(registry=FakeRegistry(), worker=FailingWorker())
+    with pytest.raises(RuntimeError) as error:
+        resources.close()
+    assert error.value is original
+    assert calls == ["worker", "registry"]
+
+
+def test_close_preserves_worker_error_if_both_closes_fail():
+    worker_error = RuntimeError("synthetic worker error")
+    registry_error = RuntimeError("synthetic registry error")
+
+    class FailingClose:
+        def __init__(self, error):
+            self.error = error
+
+        def close(self):
+            raise self.error
+
+    resources = AppResources(
+        registry=FailingClose(registry_error), worker=FailingClose(worker_error)
+    )
+    with pytest.raises(RuntimeError) as error:
+        resources.close()
+    assert error.value is worker_error
+    assert error.value.__cause__ is registry_error
 
 
 def test_shutdown_revokes_new_leases_but_existing_lease_can_finish():
@@ -328,5 +381,72 @@ def test_pending_preparation_cannot_publish_after_shutdown():
     assert thread is not None and not thread.is_alive()
     assert handles == []
     assert len(errors) == 1 and isinstance(errors[0], RegistryClosedError)
+    assert registry._occupied == 0
+    assert registry._preparing == 0
+
+
+def test_lifespan_keeps_running_worker_lease_until_job_finishes():
+    application = create_app()
+    resources = application.state.resources
+    registry, worker = resources.registry, resources.worker
+    entered, release = threading.Event(), threading.Event()
+    session = registry.create_session()
+    resource = object()
+    handle = registry.prepare_document(session, lambda: resource)
+
+    def job():
+        with registry.lease(session, handle) as held:
+            entered.set()
+            if not release.wait(5):
+                raise RuntimeError("Worker wait timed out.")
+            return held is resource
+
+    future = None
+    try:
+        with TestClient(application):
+            future = worker.submit(job)
+            assert entered.wait(5)
+        assert registry._occupied == 1
+        assert not future.done()
+        with pytest.raises(WorkerClosedError):
+            worker.submit(lambda: None)
+        with pytest.raises(RegistryClosedError):
+            with registry.lease(session, handle):
+                pytest.fail("Closed registry must not grant a lease.")
+    finally:
+        release.set()
+        if future is not None:
+            assert future.result(timeout=5) is True
+        resources.close()
+    assert registry._occupied == 0
+
+
+def test_worker_preparation_cannot_publish_after_lifespan_shutdown():
+    application = create_app()
+    registry = application.state.resources.registry
+    worker = application.state.resources.worker
+    entered, release = threading.Event(), threading.Event()
+    session = registry.create_session()
+
+    def prepare():
+        entered.set()
+        if not release.wait(5):
+            raise RuntimeError("Preparation wait timed out.")
+        return object()
+
+    future = None
+    try:
+        with TestClient(application):
+            future = worker.submit(registry.prepare_document, session, prepare)
+            assert entered.wait(5)
+        assert registry._occupied == 1
+        with pytest.raises(WorkerClosedError):
+            worker.submit(lambda: None)
+    finally:
+        release.set()
+        if future is not None:
+            with pytest.raises(RegistryClosedError):
+                future.result(timeout=5)
+        application.state.resources.close()
     assert registry._occupied == 0
     assert registry._preparing == 0
