@@ -17,6 +17,7 @@ from app.api.dependencies import get_resources
 from app.api.documents import router as documents_router
 from app.api.echo import router as echo_router
 from app.api.health import router as health_router
+from app.api.sessions import router as sessions_router
 from app.core.resources import AppResources
 from app.main import app, create_app, get_app_name
 from app.services.document_registry import DocumentRegistry, RegistryClosedError
@@ -90,7 +91,9 @@ def test_dependency_overrides_are_app_scoped():
 def test_factory_preserves_route_order_and_full_openapi_contract():
     # Reproduce the pre-factory registration as an independent schema baseline.
     baseline = FastAPI(title=get_app_name())
-    for router in (health_router, echo_router, documents_router, chat_router):
+    for router in (
+        health_router, echo_router, documents_router, chat_router, sessions_router
+    ):
         baseline.include_router(router)
     application = create_app()
     def direct_routes(instance):
@@ -103,12 +106,16 @@ def test_factory_preserves_route_order_and_full_openapi_contract():
     assert application.openapi() == baseline.openapi()
     assert app.openapi() == application.openapi()
     paths = application.openapi()["paths"]
-    assert list(paths) == ["/health", "/echo", "/documents", "/chat"]
+    assert list(paths) == [
+        "/health", "/echo", "/documents", "/chat",
+        "/v1/sessions", "/v1/sessions/current",
+    ]
     # Included-router wrappers need not expose path/methods. Check their actual
     # public path operations too, so filtering wrappers cannot hide differences.
     assert [(path, tuple(operations)) for path, operations in paths.items()] == [
         ("/health", ("get",)), ("/echo", ("post",)),
         ("/documents", ("post",)), ("/chat", ("post",)),
+        ("/v1/sessions", ("post",)), ("/v1/sessions/current", ("delete",)),
     ]
     assert set(paths["/chat"]["post"]["responses"]) == {"422", "503"}
 

@@ -23,6 +23,12 @@ class ErrorResponse(BaseModel):
     detail: str
 
 
+class SessionCreateResponse(BaseModel):
+    """A bearer capability, not an authenticated user identity."""
+
+    session_token: str
+
+
 class ChatRequest(BaseModel):
     message: str = Field(min_length=1, max_length=4000)
 

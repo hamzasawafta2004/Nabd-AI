@@ -11,6 +11,7 @@ from app.api.chat import router as chat_router
 from app.api.documents import router as documents_router
 from app.api.echo import router as echo_router
 from app.api.health import router as health_router
+from app.api.sessions import router as sessions_router
 from app.core.config import Settings
 from app.core.resources import AppResources
 
@@ -37,6 +38,7 @@ def create_app() -> FastAPI:
     application.include_router(echo_router)
     application.include_router(documents_router)
     application.include_router(chat_router)
+    application.include_router(sessions_router)
 
     @application.exception_handler(RequestValidationError)
     async def handle_request_validation_error(
