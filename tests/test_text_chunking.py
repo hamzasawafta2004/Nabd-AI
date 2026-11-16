@@ -2,7 +2,7 @@ from dataclasses import FrozenInstanceError
 
 import pytest
 
-from app.services.document_extraction import ExtractedPage
+from app.services.document_extraction import DocumentLimitError, ExtractedPage
 from app.services.text_chunking import TextChunk, chunk_pages
 
 
@@ -174,3 +174,24 @@ def test_text_chunk_is_frozen() -> None:
 
     with pytest.raises(FrozenInstanceError):
         chunk.text = "changed"
+
+
+@pytest.mark.parametrize("value", [True, False, 0, -1, 1.5, "1"])
+def test_invalid_max_chunks_before_page_iteration(value):
+    def pages():
+        pytest.fail("Pages must not be consumed.")
+        yield
+
+    with pytest.raises(ValueError, match="max_chunks"):
+        chunk_pages(pages(), max_chunks=value)
+
+
+def test_chunk_limit_exact_boundary_and_provenance():
+    text = "\u0645\u0631\u062d\u0628\u0627abc"
+    pages = [ExtractedPage(4, text)]
+    expected = chunk_pages(pages, chunk_size=4, chunk_overlap=0)
+    assert chunk_pages(pages, chunk_size=4, chunk_overlap=0, max_chunks=2) == expected
+    assert expected == [TextChunk(4, 0, 4, text[:4]), TextChunk(4, 4, 8, text[4:])]
+    with pytest.raises(DocumentLimitError, match="chunk limit") as error:
+        chunk_pages(pages, chunk_size=4, chunk_overlap=0, max_chunks=1)
+    assert text not in str(error.value)

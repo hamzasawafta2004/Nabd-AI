@@ -3,7 +3,11 @@
 from collections.abc import Iterable
 from dataclasses import dataclass
 
-from app.services.document_extraction import ExtractedPage
+from app.services.document_extraction import (
+    DocumentLimitError,
+    ExtractedPage,
+    _validate_limit,
+)
 
 
 @dataclass(frozen=True)
@@ -21,8 +25,10 @@ def chunk_pages(
     *,
     chunk_size: int = 1000,
     chunk_overlap: int = 200,
+    max_chunks: int | None = None,
 ) -> list[TextChunk]:
     """Chunk pages using Unicode code-point offsets, preserving original text."""
+    _validate_limit("max_chunks", max_chunks)
     if (
         not isinstance(chunk_size, int)
         or isinstance(chunk_size, bool)
@@ -44,6 +50,8 @@ def chunk_pages(
 
         start = 0
         while True:
+            if max_chunks is not None and len(chunks) >= max_chunks:
+                raise DocumentLimitError("Document chunk limit exceeded.")
             end = min(start + chunk_size, len(text))
             chunks.append(
                 TextChunk(

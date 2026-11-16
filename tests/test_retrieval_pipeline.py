@@ -7,6 +7,7 @@ from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 from app.services import retrieval_pipeline
 from app.services.document_extraction import (
     DocumentExtractionError,
+    DocumentLimitError,
     NoExtractableTextError,
 )
 from app.services.embeddings import EmbeddingError, EmbeddingService
@@ -250,3 +251,59 @@ def test_embedding_failures_are_safe_and_failed_rebuild_is_atomic(setup_pipeline
     assert "private backend detail" not in str(error.value)
     backend.fail = False
     assert pipeline.query("apple")[0].chunk.text == "apple"
+
+
+@pytest.mark.parametrize("name", [
+    "max_input_bytes", "max_pdf_pages", "max_extracted_chars", "max_chunks",
+])
+@pytest.mark.parametrize("value", [True, False, 0, -1, 1.5, "1"])
+def test_invalid_preparation_limits_before_extraction(name, value, monkeypatch):
+    def forbidden(*args, **kwargs):
+        pytest.fail("Extraction must not begin.")
+
+    monkeypatch.setattr(retrieval_pipeline, "extract_txt_text", forbidden)
+    pipeline = RetrievalPipeline(EmbeddingService(FakeBackend))
+    with pytest.raises(ValueError, match=name):
+        pipeline.prepare(b"private", document_type="txt", **{name: value})
+
+
+@pytest.mark.parametrize("limits", [
+    {"max_input_bytes": 2},
+    {"max_extracted_chars": 2},
+    {"max_chunks": 1, "chunk_size": 2, "chunk_overlap": 0},
+])
+def test_limits_preserve_previous_index_and_do_not_embed(setup_pipeline, limits):
+    pipeline, backend = setup_pipeline
+    pipeline.prepare(b"apple", document_type="txt")
+    before = len(backend.batches)
+    with pytest.raises(DocumentLimitError) as error:
+        pipeline.prepare(b"PRIVATE", document_type="txt", **limits)
+    assert "PRIVATE" not in str(error.value)
+    assert len(backend.batches) == before
+    assert pipeline.query("apple")[0].chunk.text == "apple"
+
+
+def test_bounded_pdf_preserves_index_and_stream_on_page_limit(setup_pipeline):
+    pipeline, backend = setup_pipeline
+    pipeline.prepare(b"apple", document_type="txt")
+    before = len(backend.batches)
+    content = _make_pdf(["first", "second"])
+    source = BytesIO(content)
+    with pytest.raises(DocumentLimitError, match="page limit"):
+        pipeline.prepare(source, document_type="pdf", max_input_bytes=len(content),
+                         max_pdf_pages=1)
+    assert len(backend.batches) == before
+    assert not source.closed and source.getvalue() == content
+    assert pipeline.query("apple")[0].chunk.text == "apple"
+
+
+def test_bounded_txt_preparation_preserves_unicode_offsets(setup_pipeline):
+    pipeline, _ = setup_pipeline
+    text = "\u0645\u0631\u062d\u0628\u0627"
+    content = text.encode("utf-8")
+    pipeline.prepare(content, document_type="txt", max_input_bytes=len(content),
+                     max_extracted_chars=len(text), max_chunks=1)
+    chunk = pipeline.query("question")[0].chunk
+    assert (chunk.text, chunk.page_number, chunk.start_char, chunk.end_char) == (
+        text, None, 0, len(text)
+    )

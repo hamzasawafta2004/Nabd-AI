@@ -4,8 +4,10 @@ import pytest
 from pypdf import PdfWriter
 from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 
+from app.services import document_extraction
 from app.services.document_extraction import (
     DocumentExtractionError,
+    DocumentLimitError,
     ExtractedPage,
     NoExtractableTextError,
     extract_pdf_pages,
@@ -128,3 +130,104 @@ def test_encrypted_pdf_is_rejected_without_password_attempt() -> None:
 
     assert str(error.value) == "Encrypted PDFs are not supported."
     assert "Private PDF text" not in str(error.value)
+
+
+@pytest.mark.parametrize("name", ["max_input_bytes", "max_extracted_chars"])
+@pytest.mark.parametrize("value", [True, False, 0, -1, 1.5, "1"])
+def test_invalid_txt_limits(name, value):
+    with pytest.raises(ValueError, match=name):
+        extract_txt_text(b"PRIVATE\xff", **{name: value})
+
+
+@pytest.mark.parametrize("name", [
+    "max_input_bytes", "max_pdf_pages", "max_extracted_chars",
+])
+@pytest.mark.parametrize("value", [True, False, 0, -1, 1.5, "1"])
+def test_invalid_pdf_limits_before_reader(name, value, monkeypatch):
+    def forbidden(*args, **kwargs):
+        pytest.fail("Reader must not be constructed.")
+
+    monkeypatch.setattr(document_extraction, "PdfReader", forbidden)
+    with pytest.raises(ValueError, match=name):
+        extract_pdf_pages(BytesIO(b"private"), **{name: value})
+
+
+def test_txt_byte_and_unicode_character_boundaries():
+    text = "\u0645\u0631\u062d\u0628\u0627"
+    data = text.encode("utf-8")
+    assert extract_txt_text(data, max_input_bytes=len(data),
+                            max_extracted_chars=len(text)).text == text
+    for limits in ({"max_input_bytes": len(data) - 1},
+                   {"max_extracted_chars": len(text) - 1}):
+        with pytest.raises(DocumentLimitError) as error:
+            extract_txt_text(data, **limits)
+        assert text not in str(error.value)
+    with pytest.raises(DocumentLimitError, match="byte limit"):
+        extract_txt_text(b"PRIVATE\xff", max_input_bytes=1)
+
+
+def test_pdf_byte_limit_checks_before_reader_and_restores_position(monkeypatch):
+    def forbidden(*args, **kwargs):
+        pytest.fail("Reader must not be constructed.")
+
+    monkeypatch.setattr(document_extraction, "PdfReader", forbidden)
+    source = BytesIO(b"PRIVATE")
+    source.seek(2)
+    with pytest.raises(DocumentLimitError):
+        extract_pdf_pages(source, max_input_bytes=6)
+    assert source.tell() == 2
+    assert not source.closed
+
+
+def test_pdf_unknown_size_fails_closed(monkeypatch):
+    class BadStream(BytesIO):
+        def seek(self, offset, whence=0):
+            if whence == 2:
+                raise OSError("PRIVATE path")
+            return super().seek(offset, whence)
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("Reader must not be constructed.")
+
+    monkeypatch.setattr(document_extraction, "PdfReader", forbidden)
+    source = BadStream(b"private")
+    with pytest.raises(DocumentExtractionError, match="size unavailable") as error:
+        extract_pdf_pages(source, max_input_bytes=10)
+    assert "PRIVATE" not in str(error.value)
+    assert source.tell() == 0 and not source.closed
+
+
+def test_pdf_page_and_cumulative_character_limits(monkeypatch):
+    calls = []
+
+    class Page:
+        def __init__(self, text):
+            self.text = text
+
+        def extract_text(self):
+            calls.append(self.text)
+            return self.text
+
+    class Reader:
+        def __init__(self, source, *, strict):
+            assert source.tell() == 0 and strict
+            self.is_encrypted = False
+            self.pages = [Page("abc"), Page("de"), Page("f")]
+
+    monkeypatch.setattr(document_extraction, "PdfReader", Reader)
+    source = BytesIO(b"123")
+    with pytest.raises(DocumentLimitError, match="page limit"):
+        extract_pdf_pages(source, max_input_bytes=3, max_pdf_pages=2)
+    assert calls == [] and source.tell() == 0 and not source.closed
+    with pytest.raises(DocumentLimitError, match="character limit"):
+        extract_pdf_pages(source, max_pdf_pages=3, max_extracted_chars=4)
+    assert calls == ["abc", "de"]
+    calls.clear()
+    with pytest.raises(DocumentLimitError, match="character limit"):
+        extract_pdf_pages(source, max_extracted_chars=2)
+    assert calls == ["abc"]
+    calls.clear()
+    result = extract_pdf_pages(source, max_pdf_pages=3, max_extracted_chars=6)
+    assert result == [ExtractedPage(1, "abc"), ExtractedPage(2, "de"),
+                      ExtractedPage(3, "f")]
+    assert not source.closed
