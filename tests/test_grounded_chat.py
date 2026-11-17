@@ -54,6 +54,64 @@ def chat(client, token, document_id, message="Question?"):
                        json={"document_id": document_id, "message": message})
 
 
+def test_complete_fake_rag_api_workflow_and_session_isolation():
+    app, backend = setup_app()
+    document_text = "Synthetic evidence about the project."
+    question = "What is the document about?"
+    with TestClient(app) as client:
+        session_response = client.post("/v1/sessions")
+        assert session_response.status_code == 201
+        token = session_response.json()["session_token"]
+        assert len(token) == 43
+
+        upload = client.post(
+            "/v1/documents",
+            content=document_text.encode("utf-8"),
+            headers={
+                "X-Nabd-Session": token,
+                "Content-Type": "text/plain; charset=utf-8",
+            },
+        )
+        assert upload.status_code == 201
+        document_id = upload.json()["document_id"]
+        assert len(document_id) == 43
+        assert backend.calls == ["passage: " + document_text]
+
+        answer = chat(client, token, document_id, question)
+        assert answer.status_code == 200
+        assert answer.json() == {
+            "status": "generated",
+            "answer": "Synthetic answer",
+            "sources": [{
+                "rank": 1,
+                "page_number": None,
+                "start_char": 0,
+                "end_char": len(document_text),
+            }],
+        }
+        assert backend.calls == ["passage: " + document_text, "query: " + question]
+
+        other_response = client.post("/v1/sessions")
+        assert other_response.status_code == 201
+        other_token = other_response.json()["session_token"]
+        foreign = chat(client, other_token, document_id, question)
+        assert foreign.status_code == 404
+        assert foreign.json() == {"detail": "Document not found."}
+
+        deleted = client.delete(
+            f"/v1/documents/{document_id}", headers={"X-Nabd-Session": token}
+        )
+        assert deleted.status_code == 204
+        missing = chat(client, token, document_id, question)
+        assert missing.status_code == 404
+        assert missing.json() == foreign.json()
+        for response in (foreign, missing):
+            assert token not in response.text and other_token not in response.text
+            assert document_id not in response.text
+            assert "Traceback" not in response.text and "path" not in response.text
+        assert backend.calls == ["passage: " + document_text, "query: " + question]
+
+
 def test_session_upload_chat_and_provenance_without_reembedding():
     app, backend = setup_app()
     with TestClient(app) as client:
