@@ -149,6 +149,12 @@ class DocumentRegistry(Generic[T]):
             self._sessions[token] = _Session(now, now)
             return token
 
+    def validate_session(self, session_token: str) -> None:
+        """Check a session without extending its idle lifetime or reserving space."""
+        with self._lock:
+            self._check_open()
+            self._lookup(session_token, self._clock())
+
     def prepare_document(self, session_token: str, prepare: Callable[[], T]) -> str:
         """Reserve space, invoke a fresh-resource factory and publish atomically.
 

@@ -29,6 +29,10 @@ class SessionCreateResponse(BaseModel):
     session_token: str
 
 
+class DocumentCreateResponse(BaseModel):
+    document_id: str
+
+
 class ChatRequest(BaseModel):
     message: str = Field(min_length=1, max_length=4000)
 

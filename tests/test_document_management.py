@@ -64,6 +64,6 @@ def test_openapi_documents_security_and_legacy_routes():
     operation = schema["paths"]["/v1/documents/{document_id}"]["delete"]
     assert operation["security"] == [{"NabdSessionCapability": []}]
     assert {"204", "404", "503"} <= operation["responses"].keys()
-    assert "/v1/documents" not in schema["paths"]
+    assert "post" in schema["paths"]["/v1/documents"]
     assert "post" in schema["paths"]["/documents"]
     assert "post" in schema["paths"]["/chat"]

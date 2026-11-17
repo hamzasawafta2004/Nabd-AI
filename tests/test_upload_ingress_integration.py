@@ -272,9 +272,9 @@ def test_response_started_before_stream_read_cannot_be_rewritten():
     asyncio.run(exercise())
 
 
-def test_production_app_remains_unwrapped_and_legacy_routes_exist():
+def test_production_app_uses_scoped_ingress_and_legacy_routes_exist():
     app = create_app()
     paths = app.openapi()["paths"]
-    assert "/v1/documents" not in paths
+    assert "post" in paths["/v1/documents"]
     assert "post" in paths["/documents"] and "post" in paths["/chat"]
-    assert all(item.cls is not BoundedUploadIngress for item in app.user_middleware)
+    assert any(item.cls is BoundedUploadIngress for item in app.user_middleware)

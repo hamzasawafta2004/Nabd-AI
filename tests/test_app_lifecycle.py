@@ -114,6 +114,7 @@ def test_factory_preserves_route_order_and_full_openapi_contract():
     assert list(paths) == [
         "/health", "/echo", "/documents", "/chat",
         "/v1/sessions", "/v1/sessions/current",
+        "/v1/documents",
         "/v1/documents/{document_id}",
     ]
     # Included-router wrappers need not expose path/methods. Check their actual
@@ -122,6 +123,7 @@ def test_factory_preserves_route_order_and_full_openapi_contract():
         ("/health", ("get",)), ("/echo", ("post",)),
         ("/documents", ("post",)), ("/chat", ("post",)),
         ("/v1/sessions", ("post",)), ("/v1/sessions/current", ("delete",)),
+        ("/v1/documents", ("post",)),
         ("/v1/documents/{document_id}", ("delete",)),
     ]
     assert set(paths["/chat"]["post"]["responses"]) == {"422", "503"}

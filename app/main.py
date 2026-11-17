@@ -15,6 +15,7 @@ from app.api.health import router as health_router
 from app.api.sessions import router as sessions_router
 from app.core.config import Settings
 from app.core.resources import AppResources
+from app.core.upload_ingress import BoundedUploadIngress
 
 
 def get_app_name() -> str:
@@ -34,6 +35,7 @@ def create_app() -> FastAPI:
             resources.close()
 
     application = FastAPI(title=get_app_name(), lifespan=lifespan)
+    application.add_middleware(BoundedUploadIngress)
     application.state.resources = resources
     application.include_router(health_router)
     application.include_router(echo_router)
