@@ -8,6 +8,9 @@ from app.services.document_registry import (
     DocumentRegistry,
     RegistryCapacityError,
     RegistryClosedError,
+    RegistryDocumentLimitError,
+    RegistryEmbeddingUnavailableError,
+    RegistryInvalidDocumentError,
     RegistryNotFoundError,
     RegistryPreparationError,
 )
@@ -194,3 +197,100 @@ def test_close_is_idempotent_and_instances_are_independent():
         with first.lease(token, "missing"):
             pass
     second.prepare_document(second.create_session(), object)
+
+
+@pytest.mark.parametrize("error_type,message", [
+    (RegistryInvalidDocumentError, "Invalid document."),
+    (RegistryDocumentLimitError, "Document limit exceeded."),
+    (RegistryEmbeddingUnavailableError, "Embedding service unavailable."),
+])
+def test_typed_preparation_failure_is_sanitized_and_releases_capacity(
+    error_type, message, caplog
+):
+    registry = DocumentRegistry(max_documents_total=1, max_documents_per_session=1)
+    session = registry.create_session()
+    handles = []
+
+    def fail():
+        raise error_type("PRIVATE content /private/path token")
+
+    with pytest.raises(RegistryPreparationError) as error:
+        handles.append(registry.prepare_document(session, fail))
+    assert type(error.value) is error_type
+    assert str(error.value) == message
+    assert error.value.__suppress_context__
+    assert "PRIVATE" not in caplog.text
+    assert handles == []
+    assert registry._occupied == registry._preparing == 0
+    handle = registry.prepare_document(session, object)
+    assert isinstance(handle, str)
+
+
+@pytest.mark.parametrize("error_type,message", [
+    (RuntimeError, "PRIVATE document limit exceeded"),
+    (ValueError, "PRIVATE embedding service unavailable"),
+    (RegistryPreparationError, "PRIVATE invalid document"),
+])
+def test_unclassified_preparation_errors_remain_generic(error_type, message):
+    registry = DocumentRegistry(max_documents_total=1)
+    session = registry.create_session()
+
+    def fail():
+        raise error_type(message)
+
+    with pytest.raises(RegistryPreparationError) as error:
+        registry.prepare_document(session, fail)
+    assert type(error.value) is RegistryPreparationError
+    assert str(error.value) == "Document preparation failed."
+    assert error.value.__suppress_context__
+    assert registry._occupied == registry._preparing == 0
+    registry.prepare_document(session, object)
+
+
+@pytest.mark.parametrize("action", ["delete", "close"])
+@pytest.mark.parametrize("error_type", [
+    RegistryInvalidDocumentError,
+    RegistryDocumentLimitError,
+    RegistryEmbeddingUnavailableError,
+])
+def test_typed_failure_during_deletion_or_closure_cannot_publish(action, error_type):
+    registry = DocumentRegistry(max_documents_total=1)
+    session = registry.create_session()
+    entered, release = threading.Event(), threading.Event()
+    errors, handles = [], []
+
+    def prepare():
+        entered.set()
+        if not release.wait(5):
+            raise RuntimeError("Preparation wait timed out.")
+        raise error_type("PRIVATE source")
+
+    def worker():
+        try:
+            handles.append(registry.prepare_document(session, prepare))
+        except Exception as error:
+            errors.append(error)
+
+    thread = threading.Thread(target=worker)
+    thread.start()
+    try:
+        assert entered.wait(5)
+        if action == "delete":
+            registry.delete_session(session)
+        else:
+            registry.close()
+    finally:
+        release.set()
+        thread.join(5)
+    assert not thread.is_alive()
+    assert handles == []
+    assert len(errors) == 1 and type(errors[0]) is error_type
+    assert "PRIVATE" not in str(errors[0])
+    assert registry._occupied == registry._preparing == 0
+    if action == "delete":
+        with pytest.raises(RegistryNotFoundError):
+            registry.prepare_document(session, object)
+        registry.prepare_document(registry.create_session(), object)
+    else:
+        with pytest.raises(RegistryClosedError):
+            registry.create_session()

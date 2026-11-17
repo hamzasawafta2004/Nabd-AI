@@ -34,6 +34,18 @@ class RegistryPreparationError(Exception):
     """Document preparation failed without exposing backend details."""
 
 
+class RegistryInvalidDocumentError(RegistryPreparationError):
+    """A trusted preparation callback identified invalid document input."""
+
+
+class RegistryDocumentLimitError(RegistryPreparationError):
+    """A trusted preparation callback identified a document limit violation."""
+
+
+class RegistryEmbeddingUnavailableError(RegistryPreparationError):
+    """A trusted preparation callback identified an unavailable embedding backend."""
+
+
 @dataclass
 class _Entry(Generic[T]):
     resource: T
@@ -138,7 +150,12 @@ class DocumentRegistry(Generic[T]):
             return token
 
     def prepare_document(self, session_token: str, prepare: Callable[[], T]) -> str:
-        """Reserve space, invoke a fresh-resource factory and publish atomically."""
+        """Reserve space, invoke a fresh-resource factory and publish atomically.
+
+        Trusted callbacks may classify known failures with the three specific
+        registry preparation errors. Raw extraction, limit, and embedding
+        exceptions remain generic until a caller explicitly translates them.
+        """
         if not callable(prepare):
             raise ValueError("Preparation callback must be callable.")
         with self._lock:
@@ -158,6 +175,14 @@ class DocumentRegistry(Generic[T]):
         try:
             try:
                 resource = prepare()
+            except RegistryInvalidDocumentError:
+                raise RegistryInvalidDocumentError("Invalid document.") from None
+            except RegistryDocumentLimitError:
+                raise RegistryDocumentLimitError("Document limit exceeded.") from None
+            except RegistryEmbeddingUnavailableError:
+                raise RegistryEmbeddingUnavailableError(
+                    "Embedding service unavailable."
+                ) from None
             except Exception:
                 raise RegistryPreparationError("Document preparation failed.") from None
             with self._lock:
