@@ -1,9 +1,14 @@
 """Lightweight resources owned by a single FastAPI application instance."""
 
 from dataclasses import dataclass, field
+from threading import Lock
 
 from app.core.bounded_worker import BoundedWorker
 from app.services.document_registry import DocumentRegistry
+
+
+class EmbeddingConfigurationError(Exception):
+    """Embedding service configuration or access is unavailable."""
 
 
 @dataclass
@@ -18,9 +23,38 @@ class AppResources:
     enabled: bool = False
     registry: DocumentRegistry[object] = field(default_factory=DocumentRegistry)
     worker: BoundedWorker = field(default_factory=BoundedWorker)
+    _embedding_service: object | None = field(default=None, init=False, repr=False)
+    _embedding_lock: Lock = field(default_factory=Lock, init=False, repr=False)
+    _closed: bool = field(default=False, init=False, repr=False)
+
+    def configure_embedding_service(self, service: object) -> None:
+        """Inject once; callers must run inference through the owning worker."""
+        with self._embedding_lock:
+            if self._closed:
+                raise EmbeddingConfigurationError("Embedding resources are closed.")
+            if service is None:
+                raise EmbeddingConfigurationError("Embedding service is required.")
+            if self._embedding_service is not None:
+                raise EmbeddingConfigurationError(
+                  "Embedding service already configured."
+                  )
+            self._embedding_service = service
+
+    def get_embedding_service(self) -> object:
+        """Return the configured service; access alone does not enforce admission."""
+        with self._embedding_lock:
+            if self._closed:
+                raise EmbeddingConfigurationError("Embedding resources are closed.")
+            if self._embedding_service is None:
+                raise EmbeddingConfigurationError(
+                   "Embedding service is not configured."
+                       )
+            return self._embedding_service
 
     def close(self) -> None:
         """Idempotently close owned resources without waiting for active work."""
+        with self._embedding_lock:
+            self._closed = True
         try:
             self.worker.close()
         except BaseException as worker_error:
