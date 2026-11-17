@@ -3,7 +3,11 @@
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
-from app.services.embeddings import EmbeddingBackend, EmbeddingError
+from app.services.embeddings import (
+    EmbeddingBackend,
+    EmbeddingError,
+    EmbeddingTokenLimitError,
+)
 
 
 def _load_model(directory: str, **kwargs):
@@ -93,7 +97,9 @@ class E5Backend(EmbeddingBackend):
         ):
             raise EmbeddingError("E5 tokenizer returned invalid token IDs.")
         if len(ids) > 512:
-            raise ValueError("Embedding input exceeds the 512-token limit.")
+            raise EmbeddingTokenLimitError(
+              "Embedding input exceeds the 512-token limit."
+              )
         return len(ids)
 
     def encode(self, texts: Sequence[str]) -> list[list[float]]:

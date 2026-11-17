@@ -21,6 +21,10 @@ class EmbeddingError(Exception):
     """A safe embedding operation or backend output error."""
 
 
+class EmbeddingTokenLimitError(ValueError):
+    """An embedding input exceeds the supported token limit."""
+
+
 class EmbeddingBackend(Protocol):
     """CPU-oriented E5 adapter contract; no real adapter is provided here.
 
@@ -84,7 +88,9 @@ class EmbeddingService:
             if not isinstance(count, int) or isinstance(count, bool) or count < 0:
                 raise EmbeddingError("Backend returned an invalid token count.")
             if count > 512:
-                raise ValueError("Embedding input exceeds the 512-token limit.")
+                raise EmbeddingTokenLimitError(
+                    "Embedding input exceeds the 512-token limit."
+                )
         try:
             vectors = backend.encode(texts)
         except (EmbeddingError, OSError, RuntimeError):

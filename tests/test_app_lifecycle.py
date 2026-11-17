@@ -14,6 +14,7 @@ from fastapi.testclient import TestClient
 
 from app.api.chat import router as chat_router
 from app.api.dependencies import get_resources
+from app.api.document_management import router as document_management_router
 from app.api.documents import router as documents_router
 from app.api.echo import router as echo_router
 from app.api.health import router as health_router
@@ -95,7 +96,8 @@ def test_factory_preserves_route_order_and_full_openapi_contract():
     # Reproduce the pre-factory registration as an independent schema baseline.
     baseline = FastAPI(title=get_app_name())
     for router in (
-        health_router, echo_router, documents_router, chat_router, sessions_router
+        health_router, echo_router, documents_router, chat_router, sessions_router,
+        document_management_router,
     ):
         baseline.include_router(router)
     application = create_app()
@@ -112,6 +114,7 @@ def test_factory_preserves_route_order_and_full_openapi_contract():
     assert list(paths) == [
         "/health", "/echo", "/documents", "/chat",
         "/v1/sessions", "/v1/sessions/current",
+        "/v1/documents/{document_id}",
     ]
     # Included-router wrappers need not expose path/methods. Check their actual
     # public path operations too, so filtering wrappers cannot hide differences.
@@ -119,6 +122,7 @@ def test_factory_preserves_route_order_and_full_openapi_contract():
         ("/health", ("get",)), ("/echo", ("post",)),
         ("/documents", ("post",)), ("/chat", ("post",)),
         ("/v1/sessions", ("post",)), ("/v1/sessions/current", ("delete",)),
+        ("/v1/documents/{document_id}", ("delete",)),
     ]
     assert set(paths["/chat"]["post"]["responses"]) == {"422", "503"}
 

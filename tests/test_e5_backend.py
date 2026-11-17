@@ -4,8 +4,21 @@ import pytest
 
 from app.services import e5_backend
 from app.services.e5_backend import E5Backend
-from app.services.embeddings import EmbeddingError, EmbeddingService
+from app.services.embeddings import (
+    EmbeddingError,
+    EmbeddingService,
+    EmbeddingTokenLimitError,
+)
 from app.services.text_chunking import TextChunk
+
+
+def test_direct_e5_token_overflow_has_specific_type(setup_backend):
+    backend, model, _, _ = setup_backend
+    model.tokenizer.count = 513
+    with pytest.raises(EmbeddingTokenLimitError) as error:
+        backend.count_tokens("query: PRIVATE input")
+    assert isinstance(error.value, ValueError)
+    assert "PRIVATE" not in str(error.value)
 
 
 class FakeArray:

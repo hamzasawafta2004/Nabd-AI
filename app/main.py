@@ -8,6 +8,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from app.api.chat import router as chat_router
+from app.api.document_management import router as document_management_router
 from app.api.documents import router as documents_router
 from app.api.echo import router as echo_router
 from app.api.health import router as health_router
@@ -39,6 +40,7 @@ def create_app() -> FastAPI:
     application.include_router(documents_router)
     application.include_router(chat_router)
     application.include_router(sessions_router)
+    application.include_router(document_management_router)
 
     @application.exception_handler(RequestValidationError)
     async def handle_request_validation_error(

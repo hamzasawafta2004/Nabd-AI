@@ -3,8 +3,28 @@ from dataclasses import FrozenInstanceError
 
 import pytest
 
-from app.services.embeddings import EmbeddedChunk, EmbeddingError, EmbeddingService
+from app.services.embeddings import (
+    EmbeddedChunk,
+    EmbeddingError,
+    EmbeddingService,
+    EmbeddingTokenLimitError,
+)
 from app.services.text_chunking import TextChunk
+
+
+def test_token_overflow_has_specific_value_error_subtype():
+    class Backend:
+        def count_tokens(self, text):
+            return 513
+
+        def encode(self, texts):
+            pytest.fail("Oversized input must not be encoded.")
+
+    with pytest.raises(EmbeddingTokenLimitError) as error:
+        EmbeddingService(Backend).embed_query("PRIVATE input")
+    assert isinstance(error.value, ValueError)
+    assert str(error.value) == "Embedding input exceeds the 512-token limit."
+    assert "PRIVATE" not in str(error.value)
 
 
 def unit_vector(index=0):
