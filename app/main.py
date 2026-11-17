@@ -11,6 +11,7 @@ from app.api.chat import router as chat_router
 from app.api.document_management import router as document_management_router
 from app.api.documents import router as documents_router
 from app.api.echo import router as echo_router
+from app.api.grounded_chat import router as grounded_chat_router
 from app.api.health import router as health_router
 from app.api.sessions import router as sessions_router
 from app.core.config import Settings
@@ -43,16 +44,21 @@ def create_app() -> FastAPI:
     application.include_router(chat_router)
     application.include_router(sessions_router)
     application.include_router(document_management_router)
+    application.include_router(grounded_chat_router)
 
     @application.exception_handler(RequestValidationError)
     async def handle_request_validation_error(
         request: Request,
         exc: RequestValidationError,
     ) -> JSONResponse:
-        if request.url.path == "/chat":
+        if request.url.path in ("/chat", "/v1/chat"):
             return JSONResponse(
                 status_code=422,
                 content={"detail": "Invalid chat request."},
+                headers=(
+                    {"Cache-Control": "no-store"}
+                    if request.url.path == "/v1/chat" else None
+                ),
             )
         return await request_validation_exception_handler(request, exc)
 

@@ -17,6 +17,7 @@ from app.api.dependencies import get_resources
 from app.api.document_management import router as document_management_router
 from app.api.documents import router as documents_router
 from app.api.echo import router as echo_router
+from app.api.grounded_chat import router as grounded_chat_router
 from app.api.health import router as health_router
 from app.api.sessions import router as sessions_router
 from app.core.bounded_worker import BoundedWorker, WorkerClosedError
@@ -97,7 +98,7 @@ def test_factory_preserves_route_order_and_full_openapi_contract():
     baseline = FastAPI(title=get_app_name())
     for router in (
         health_router, echo_router, documents_router, chat_router, sessions_router,
-        document_management_router,
+        document_management_router, grounded_chat_router,
     ):
         baseline.include_router(router)
     application = create_app()
@@ -116,6 +117,7 @@ def test_factory_preserves_route_order_and_full_openapi_contract():
         "/v1/sessions", "/v1/sessions/current",
         "/v1/documents",
         "/v1/documents/{document_id}",
+        "/v1/chat",
     ]
     # Included-router wrappers need not expose path/methods. Check their actual
     # public path operations too, so filtering wrappers cannot hide differences.
@@ -125,6 +127,7 @@ def test_factory_preserves_route_order_and_full_openapi_contract():
         ("/v1/sessions", ("post",)), ("/v1/sessions/current", ("delete",)),
         ("/v1/documents", ("post",)),
         ("/v1/documents/{document_id}", ("delete",)),
+        ("/v1/chat", ("post",)),
     ]
     assert set(paths["/chat"]["post"]["responses"]) == {"422", "503"}
 
