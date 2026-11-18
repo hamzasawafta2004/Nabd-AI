@@ -29,7 +29,10 @@ The echo endpoint is educational: it returns the submitted message with a prefix
 - [ ] Phase 7 — Testing, Security & CI
 - [ ] Phase 8 — Deployment & Documentation
 
-RAG, LLM integration, agents, a database, and deployment are not yet implemented.
+The project includes an in-memory RAG pipeline, a local llama.cpp adapter, and
+session-scoped TXT ingestion and grounded chat APIs. E5 and the LLM require
+explicit configuration; they are not loaded at application startup. LangGraph
+agents, database persistence, and deployment are not yet implemented.
 
 ## Planned Tech Stack
 
@@ -97,7 +100,14 @@ The response is:
 
 ### Chat endpoint status
 
-`POST /chat` is a placeholder contract. Valid requests currently return HTTP 503 because a chat service is not available yet. AI-generated answers are not implemented.
+`POST /chat` remains a placeholder and returns HTTP 503 for valid requests.
+The separate `POST /v1/chat` endpoint can produce grounded answers when the
+application's embedding and LLM services have been explicitly configured and a
+session document has been prepared. Generated answers are not verified facts.
+
+The versioned API provides `POST /v1/sessions`, `POST /v1/documents` for raw
+UTF-8 TXT, `POST /v1/chat`, and session-scoped deletion endpoints. Sessions and
+document indexes are held in memory and are lost when the application stops.
 
 ### Phase 3 extraction capability
 
@@ -121,6 +131,30 @@ Unknown routes return HTTP 404, and invalid `POST /echo` requests return HTTP 42
 python -m pytest
 python -m ruff check .
 ```
+
+### Run the API with Docker
+
+With Docker Desktop running, use PowerShell from the project directory:
+
+```powershell
+docker compose up --build -d
+Invoke-RestMethod http://127.0.0.1:8000/health
+docker compose down
+```
+
+API documentation is available at <http://127.0.0.1:8000/docs>. Compose binds
+port 8000 to host localhost only. The container runs one Uvicorn worker because
+sessions and document indexes are process-local.
+
+This is an API-only image: it installs the base project dependencies, excludes
+model weights and local runtime binaries, and does not configure or load E5 or
+an LLM. Health, echo, session management, and the metadata-only upload endpoint
+are available; versioned document ingestion and grounded chat require explicitly
+configured services. Ingestion returns HTTP 503 when embeddings are unconfigured;
+grounded chat returns HTTP 503 for an accessible document when its LLM is unavailable.
+The existing llama.cpp adapter accepts loopback only, so a server on the Windows
+host is not reachable through the container's own loopback address. No database
+or persistence service is included.
 
 ### Environment configuration
 
