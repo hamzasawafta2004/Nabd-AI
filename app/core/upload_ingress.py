@@ -25,7 +25,7 @@ async def _error(send, status: int, body: bytes) -> None:
 
 
 class BoundedUploadIngress:
-    """Bound admissions and received body bytes for POST /v1/documents only."""
+    """Bound admissions and received body bytes for document ingestion."""
 
     def __init__(
         self, app, *, max_body_bytes: int = DEFAULT_MAX_BODY_BYTES,
@@ -40,7 +40,7 @@ class BoundedUploadIngress:
 
     async def __call__(self, scope, receive, send) -> None:
         if (scope.get("type") != "http" or scope.get("method") != "POST"
-                or scope.get("path") != "/v1/documents"):
+                or scope.get("path") not in ("/v1/documents", "/v1/documents/pdf")):
             await self.app(scope, receive, send)
             return
         if not self._admission.acquire(blocking=False):

@@ -116,6 +116,7 @@ def test_factory_preserves_route_order_and_full_openapi_contract():
         "/health", "/echo", "/documents", "/chat",
         "/v1/sessions", "/v1/sessions/current",
         "/v1/documents",
+        "/v1/documents/pdf",
         "/v1/documents/{document_id}",
         "/v1/chat",
     ]
@@ -126,10 +127,21 @@ def test_factory_preserves_route_order_and_full_openapi_contract():
         ("/documents", ("post",)), ("/chat", ("post",)),
         ("/v1/sessions", ("post",)), ("/v1/sessions/current", ("delete",)),
         ("/v1/documents", ("post",)),
+        ("/v1/documents/pdf", ("post",)),
         ("/v1/documents/{document_id}", ("delete",)),
         ("/v1/chat", ("post",)),
     ]
     assert set(paths["/chat"]["post"]["responses"]) == {"422", "503"}
+    pdf = paths["/v1/documents/pdf"]["post"]
+    assert pdf["requestBody"]["required"] is True
+    assert pdf["requestBody"]["content"]["application/pdf"]["schema"] == {
+        "type": "string", "format": "binary"
+    }
+    assert set(pdf["responses"]) == {"201", "400", "404", "413", "415", "500", "503"}
+    assert pdf["responses"]["201"]["content"]["application/json"]["schema"] == {
+        "$ref": "#/components/schemas/DocumentCreateResponse"
+    }
+    assert pdf["security"] == [{"NabdSessionCapability": []}]
 
 
 @pytest.mark.parametrize("use_exported_app", [False, True])
