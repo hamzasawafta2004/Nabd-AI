@@ -1,8 +1,9 @@
 # Nabd AI — Knowledge & Research Assistant
 
-Nabd AI is a local document question-answering assistant and AI engineering
-portfolio project. It retrieves passages from uploaded documents and supplies
-them to a local language model for grounded answers.
+Nabd AI v1.0 is a functional local AI engineering portfolio prototype. Upload a
+document, ask a question in English or Arabic, and inspect which passages a
+local model received as evidence. The v1.0 label describes the portfolio
+milestone; the Python package version in `pyproject.toml` is 0.1.0.
 
 ## Key capabilities
 
@@ -17,60 +18,72 @@ them to a local language model for grounded answers.
 
 ## Architecture
 
+The browser uses the same FastAPI endpoints as an API client. Each prepared
+index belongs to one document in one session.
+
 ```text
-Local web UI → FastAPI session and document routes → extraction → chunking
-                                                  → local E5 embeddings
-Question → semantic retrieval → context assembly → local llama.cpp → answer
+Prepare   TXT / PDF → text extraction → page-local chunks → E5 passage embeddings
+                                                         → in-memory document index
+Answer    question → E5 query embedding → cosine search of that index (top 5)
+                   → whole evidence frames → RAG prompt → llama.cpp token preflight
+                   → Qwen3 generation → answer + included source metadata
 ```
 
-Prepared document indexes are held in memory per session. Grounded chat returns
-the metadata of passages supplied to the model. These are not verified citations.
+Chunks span up to 1,000 Python characters with up to 200 characters of overlap.
+A source rank is its original retrieval position. PDF pages are one-based, TXT
+has no page number, and offsets are zero-based with an exclusive end in the
+extracted page text. Sources identify evidence supplied to the model. They do
+not certify that the answer follows from it.
 
-*UI screenshot placeholder — a synthetic-data screenshot can be added here.*
+## Web Interface
 
-## Project Status
+These screenshots follow a local session using fictional data.
 
-**Phase 0 — Project Setup:** Complete.
+### Welcome Screen
 
-**Phases 1–3:** The backend, REST API, and local in-memory RAG pipeline are implemented. The current application provides:
+Upload a UTF-8 TXT file or text-based PDF in the responsive web interface,
+then ask questions about its contents.
 
-- A FastAPI application with `GET /health` and `POST /echo`.
-- `APIRouter` modules for the API routes and Pydantic request and response models. The echo request validates `message` as a required string between 1 and 500 characters.
-- `pydantic-settings` configuration for `APP_NAME`, `APP_ENV`, `DEBUG`, and `LOG_LEVEL`.
-- A basic named `nabd_ai` logger helper. Application-specific events are not yet logged.
-- FastAPI's default HTTP 404 response for unknown routes and HTTP 422 validation responses for invalid echo requests.
-- Pytest tests and Ruff linting configuration.
+![Nabd AI welcome screen with the document upload area and chat panel](docs/images/nabd-welcome.png)
 
-The echo endpoint is educational: it returns the submitted message with a prefix and does not use AI or store messages.
+### Document Upload
 
-## Development Roadmap
+The sidebar shows the fictional `nabd-demo.txt` document marked “Ready to explore”
+after preparation.
 
-- [x] Phase 0 — Project Setup
-- [x] Phase 1 — Backend Foundation
-- [x] Phase 2 — REST API Development
-- [x] Phase 3 — RAG Pipeline
-- [ ] Phase 4 — LangGraph AI Agent
-- [ ] Phase 5 — Database Persistence
-- [x] Phase 6 — Docker & Containerization (API-only)
-- [ ] Phase 7 — Testing, Security & CI
-- [ ] Phase 8 — Deployment & Documentation
+![Prepared TXT document with its ready status and delete control](docs/images/nabd-document-upload.png)
 
-The project includes an in-memory RAG pipeline, a local llama.cpp adapter, and
-session-scoped TXT ingestion and grounded chat APIs. E5 and the LLM require
-explicit configuration; they are not loaded at application startup. LangGraph
-agents, PostgreSQL, pgvector, CSV analysis, web search, and deployment are not
-yet implemented. Phase 7 has automated tests and CI; further security and release
-verification remain. Phase 8 documentation is in progress.
+### Grounded Document Q&A
 
-## Technology
+The model answers an English question about the team's technologies. Below the
+answer, the source rank and character offsets identify the retrieved passage
+supplied to the model. This metadata does not independently verify the answer.
 
-- **Language:** Python 3.12
-- **Backend:** FastAPI, Pydantic
-- **Retrieval:** multilingual-e5-small and in-memory cosine similarity
-- **Generation:** Qwen3-4B through local llama.cpp
-- **Testing:** Pytest
-- **Version Control:** Git, GitHub
-- **Containerization and CI:** Docker, GitHub Actions
+![English answer naming Python, FastAPI and RAG, with source rank 1 and offsets 0–379](docs/images/nabd-english-qa.png)
+
+### Multilingual Questions and Missing Information
+
+The user asks about team size and location in Arabic, then about revenue in
+English. In this run, the model correctly said the document lacked 2024 revenue
+figures. Generated answers can be wrong, and abstention can vary across documents.
+
+![Arabic team question followed by an English question about an undocumented revenue figure](docs/images/nabd-multilingual-qa.png)
+
+## Original development roadmap
+
+| Phase | Status at the local v1.0 milestone |
+| --- | --- |
+| 0 — Project Setup | Complete. Packaged Python project and development environment. |
+| 1 — Backend Foundation | Complete. FastAPI, settings, schemas and application lifecycle. |
+| 2 — REST API Development | Complete. Session, document and chat APIs alongside the original educational routes. |
+| 3 — RAG Pipeline | Complete locally. TXT/PDF extraction, embedding, retrieval, evidence assembly and grounded generation. |
+| 4 — LangGraph AI Agent | Deferred. The RAG workflow uses ordinary Python services. |
+| 5 — Database Persistence | Deferred. Session indexes live in memory. PostgreSQL and pgvector are unimplemented. |
+| 6 — Docker & Containerization | Delivered for API-only mode. Full local inference uses the native Windows setup below. |
+| 7 — Testing, Security & CI | Partial. Pytest, Ruff, GitHub Actions and selected safety controls are implemented. Comprehensive production security is outside this release. |
+| 8 — Deployment & Documentation | Partial. The local demo, setup guide and evaluation documentation are available. Public deployment is deferred. |
+
+CSV analysis and web search also remain future ideas.
 
 ## Getting Started
 
@@ -112,29 +125,9 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 
 The health endpoint is available at <http://127.0.0.1:8000/health>. Interactive API documentation is available at <http://127.0.0.1:8000/docs>.
 
-### Try the echo endpoint
-
-Send this JSON body to `POST /echo`:
-
-```json
-{"message": "Hello, Nabd AI!"}
-```
-
-The response is:
-
-```json
-{"reply": "You said: Hello, Nabd AI!"}
-```
-
-### Chat endpoint status
-
-`POST /chat` remains a placeholder and returns HTTP 503 for valid requests.
-The separate `POST /v1/chat` endpoint can produce grounded answers when the
-application's embedding and LLM services have been explicitly configured and a
-session document has been prepared. Generated answers are not verified facts.
-
-The versioned API supports sessions, raw TXT and PDF ingestion, grounded chat,
-and session-scoped deletion. Indexes are lost when the application stops.
+This starts the UI and API with inference unconfigured. Use the following mode
+to prepare documents and generate answers. Stop the API-only server first if
+it already occupies port 8000.
 
 ### Real local RAG mode
 
@@ -219,33 +212,47 @@ Invoke-RestMethod -Method Delete -Uri "$base/v1/documents/$($document.document_i
 Invoke-RestMethod -Method Delete -Uri "$base/v1/sessions/current" -Headers $headers
 ```
 
-The response includes `status`, `answer`, and `sources`. Each source has a
-retrieval rank, `page_number` (`null` for TXT), and character offsets into the
-extracted page text. These show what was supplied as evidence; review the generated
-answer for accuracy. The model can abstain or make mistakes. Stop both servers
-with Ctrl+C when finished. Session indexes are temporary and process-local.
+The chat response includes `status`, `answer` and `sources`. If no evidence
+frame fits, the service returns `insufficient_evidence` without generation.
+A model-written abstention still has status `generated`. Stop both servers
+with Ctrl+C when finished.
 
-### API endpoints
+### HTTP endpoints
 
-The versioned API uses `X-Nabd-Session` for document and chat operations:
+| Method and path | Purpose |
+| --- | --- |
+| `GET /` | Local UI. Its CSS and JavaScript are served at `/assets/styles.css` and `/assets/app.js`. |
+| `GET /health` | Liveness only. |
+| `GET /docs`, `GET /redoc`, `GET /openapi.json` | Swagger UI, ReDoc and the OpenAPI schema. FastAPI also registers its Swagger OAuth redirect helper at `/docs/oauth2-redirect`. |
+| `POST /echo` | Educational echo. A 1–500 character message returns `{"reply": "You said: …"}`. |
+| `POST /documents` | Legacy multipart metadata check, described below. |
+| `POST /chat` | Legacy placeholder. A valid request returns 503. Both chat routes return generic validation details for invalid input (422). |
+| `POST /v1/sessions` | Create a session (201). Keep its bearer capability private. |
+| `POST /v1/documents`, `POST /v1/documents/pdf` | Prepare raw UTF-8 `text/plain` or raw `application/pdf`, respectively. Return a document ID (201). |
+| `POST /v1/chat` | Accept a document ID and question. Return answer status, text and included source metadata. |
+| `DELETE /v1/documents/{document_id}`, `DELETE /v1/sessions/current` | Remove an owned document or revoke the session (204). |
 
-- `POST /v1/sessions` creates a session capability.
-- `POST /v1/documents` accepts a raw UTF-8 `text/plain` body.
-- `POST /v1/documents/pdf` accepts a raw `application/pdf` body.
-- `POST /v1/chat` answers a question about a prepared document.
-- `DELETE /v1/documents/{document_id}` and `DELETE /v1/sessions/current`
-  remove the document or session.
+Versioned document, chat and deletion requests require `X-Nabd-Session`.
+Missing, expired or other-session documents yield a generic 404.
 
-`GET /health` is a liveness check and `GET /docs` provides interactive OpenAPI
-documentation. `POST /echo` is educational. The legacy `POST /chat` returns 503
-for valid requests. Invalid chat inputs use a generic 422 response.
+### Local resource boundaries
 
-Versioned ingestion accepts files up to 10 MiB, at most 200,000 extracted
-characters and 256 chunks, and up to 50 PDF pages. The app limits upload
-admission and runs preparation and chat through a single bounded worker. A busy
-or unconfigured service can return 503. `POST /v1/chat` allows up to 3,000
-context characters; model-aware token preflight can still reject an oversized
-prompt and output reservation. Character counts are not token counts.
+- **Uploads.** The two raw ingestion routes share one upload slot. ASGI ingress
+  caps the delivered body at 10 MiB + 64 KiB. Each handler independently caps
+  the raw file at 10 MiB. Preparation allows 200,000 extracted characters,
+  256 chunks and, for PDF, 50 pages. E5 rejects inputs exceeding 512 tokens
+  including its prefix and special tokens.
+- **Work.** One app-owned worker admits one preparation or chat operation at
+  a time. Busy requests receive 503 without queuing. If the caller stops
+  waiting, an admitted job retains its slot until it finishes.
+- **Sessions.** The registry allows eight sessions, two documents per session
+  and eight documents total. Expiry is checked lazily after 30 minutes idle
+  or four hours total. Deletion prevents new access while an existing lease
+  can finish. Closing a browser tab does not guarantee immediate server cleanup.
+- **Generation.** `/v1/chat` selects whole frames within 3,000 characters,
+  including metadata. The adapter checks the complete templated prompt plus
+  the 256-token output reservation against the configured 2,048-token slot.
+  A token overflow returns 413. A character budget cannot guarantee token fit.
 
 ### Legacy document metadata endpoint
 
@@ -257,9 +264,12 @@ prompt and output reservation. Character counts are not token counts.
 
 The endpoint validates the extension and basic content characteristics, but does not fully validate PDF structure. Starlette may temporarily spool multipart uploads before endpoint validation. The 10 MiB limit applies to the uploaded file measured by the endpoint, not the entire HTTP request body, so it is not a complete request-size limit. The endpoint does not extract text, persist files, or perform RAG or LLM processing.
 
-Unknown routes return HTTP 404, and invalid `POST /echo` requests return HTTP 422. Future application-specific errors may use FastAPI's `HTTPException` with safe, user-facing details.
-
 ### Run tests and linting
+
+From the activated development environment, use the same checks as GitHub
+Actions. CI runs on Ubuntu with Python 3.12 for pushes and pull requests to
+`main`. It installs the dev extra and disables both real-model integration
+flags. Real inference and Docker are outside that workflow.
 
 ```powershell
 python -m pytest
@@ -313,7 +323,7 @@ address. All questions retrieved the same source chunk, so the run is not an
 independent retrieval benchmark. HTTP success is not answer correctness.
 
 The separate [synthetic context-budget test](tests/test_rag_context_evaluation.py)
-uses controlled embeddings and fake generation. Its observed evidence-in-context
+compares 1,200, 2,000 and 3,000 characters using controlled embeddings and fake generation. Its observed evidence-in-context
 recall was 0.40 at 1,200 characters and 0.80 at 3,000 characters. Those figures
 measure the synthetic cases, not real E5 or Qwen quality. The opt-in
 [real-model comparison](scripts/evaluate_context_budget.py) used two synthetic
@@ -345,8 +355,8 @@ python -m scripts.evaluate_context_budget --run --e5-dir "$PWD\models\multilingu
 - Sessions and indexes are in memory and disappear when the application stops.
 - Generated answers may be incorrect or unsupported. Review the document and
   source metadata; a source was supplied to the model but may not support its answer.
-- The Docker image is API-only and does not run the full RAG stack. LangGraph,
-  PostgreSQL, pgvector, and public deployment are not implemented.
+- Docker serves the UI and API, but the image contains neither model weights
+  nor a running inference backend.
 
 ## License
 
