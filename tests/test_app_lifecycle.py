@@ -24,6 +24,7 @@ from app.core.bounded_worker import BoundedWorker, WorkerClosedError
 from app.core.resources import AppResources
 from app.main import app, create_app, get_app_name
 from app.services.document_registry import DocumentRegistry, RegistryClosedError
+from app.web.routes import router as web_router
 
 
 def test_app_instances_own_independent_disabled_resources():
@@ -98,7 +99,7 @@ def test_factory_preserves_route_order_and_full_openapi_contract():
     baseline = FastAPI(title=get_app_name())
     for router in (
         health_router, echo_router, documents_router, chat_router, sessions_router,
-        document_management_router, grounded_chat_router,
+        document_management_router, grounded_chat_router, web_router,
     ):
         baseline.include_router(router)
     application = create_app()

@@ -11,7 +11,12 @@ from app.core.resources import LLMConfigurationError
 from app.main import create_app
 from app.services.document_registry import DocumentRegistry
 from app.services.embeddings import EmbeddingService
-from app.services.llm_provider import LLMResponse, LLMService, LLMTransportError
+from app.services.llm_provider import (
+    LLMResponse,
+    LLMService,
+    LLMTokenBudgetError,
+    LLMTransportError,
+)
 
 
 class FakeEmbedding:
@@ -129,6 +134,89 @@ def test_session_upload_chat_and_provenance_without_reembedding():
         assert chat(client, token, document_id).status_code == 200
         assert sum(text.startswith("passage: ") for text in backend.calls) == 1
         assert client.post("/chat", json={"message": "hello"}).status_code == 503
+
+
+def test_chat_context_budget_and_prompt_provenance(monkeypatch):
+    from app.services import rag_answer
+
+    captured = []
+    original_assemble = rag_answer.assemble_context
+
+    def capture_assembly(results, *, max_chars):
+        assembly = original_assemble(results, max_chars=max_chars)
+        captured.append((results, max_chars, assembly))
+        return assembly
+
+    class CapturingLLM:
+        def __init__(self):
+            self.messages = None
+
+        def generate(self, messages, *, config):
+            self.messages = messages
+            return LLMResponse("Synthetic answer")
+
+    monkeypatch.setattr(rag_answer, "assemble_context", capture_assembly)
+    app, _ = setup_app(configure_llm=False)
+    backend = CapturingLLM()
+    llm = LLMService(lambda: backend)
+    app.state.resources.configure_llm_service(llm)
+    content = "a" * 800 + "b" * 800 + "c" * 600
+    with TestClient(app) as client:
+        token = client.post("/v1/sessions").json()["session_token"]
+        upload = client.post(
+            "/v1/documents", content=content.encode(),
+            headers={"X-Nabd-Session": token, "Content-Type": "text/plain"},
+        )
+        assert upload.status_code == 201
+        document_id = upload.json()["document_id"]
+        response = chat(client, token, document_id)
+        assert response.status_code == 200
+        results, budget, assembly = captured[-1]
+        assert budget == 3000
+        assert assembly.included_count > 1
+        assert backend.messages is not None
+        assert backend.messages[1].content.endswith(assembly.context)
+
+        offset = 0
+        provenance = []
+        while offset < len(assembly.context):
+            header_end = assembly.context.index("\n\n", offset)
+            header = assembly.context[offset:header_end].splitlines()
+            rank = int(header[0].removeprefix("Rank: "))
+            size = int(header[-1].removeprefix("Text-Length: "))
+            chunk = results[rank - 1].chunk
+            start = header_end + 2
+            assert assembly.context[start:start + size] == chunk.text
+            assert size == len(chunk.text)
+            assert assembly.context[start + size] == "\n"
+            provenance.append({
+                "rank": rank, "page_number": chunk.page_number,
+                "start_char": chunk.start_char, "end_char": chunk.end_char,
+            })
+            offset = start + size + 1
+        assert response.json()["sources"] == provenance
+
+        with app.state.resources.registry.lease(token, document_id) as pipeline:
+            default = rag_answer.RAGAnswerService(pipeline, llm).answer("Question?")
+        assert captured[-1][1] == 1200
+        assert default.assembly.included_count < assembly.included_count
+
+
+def test_chat_token_budget_failure_is_generic():
+    class OverBudgetLLM:
+        def generate(self, messages, *, config):
+            raise LLMTokenBudgetError("PRIVATE internal details")
+
+    app, _ = setup_app(configure_llm=False)
+    app.state.resources.configure_llm_service(LLMService(OverBudgetLLM))
+    with TestClient(app) as client:
+        token, document_id = make_document(client)
+        response = chat(client, token, document_id, "PRIVATE question")
+        assert response.status_code == 413
+        assert response.json() == {"detail": "Chat input limit exceeded."}
+        assert response.headers["cache-control"] == "no-store"
+        assert "PRIVATE" not in response.text
+        assert token not in response.text and document_id not in response.text
 
 
 def test_cross_session_deleted_and_invalid_handles_are_generic():

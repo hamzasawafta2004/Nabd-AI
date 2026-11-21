@@ -17,6 +17,7 @@ from app.api.sessions import router as sessions_router
 from app.core.config import Settings
 from app.core.resources import AppResources
 from app.core.upload_ingress import BoundedUploadIngress
+from app.web.routes import router as web_router
 
 
 def get_app_name() -> str:
@@ -45,6 +46,7 @@ def create_app() -> FastAPI:
     application.include_router(sessions_router)
     application.include_router(document_management_router)
     application.include_router(grounded_chat_router)
+    application.include_router(web_router)
 
     @application.exception_handler(RequestValidationError)
     async def handle_request_validation_error(

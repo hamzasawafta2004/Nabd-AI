@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Nabd AI — Your document companion</title>
+  <link rel="stylesheet" href="/assets/styles.css">
+  <script src="/assets/app.js" defer></script>
+</head>
+<body>
+  <div class="shell">
+    <aside class="sidebar">
+      <div class="brand"><span class="brand-mark" aria-hidden="true">✳</span><span>Nabd <strong>AI</strong><small>DOCUMENT INTELLIGENCE</small></span></div>
+      <div class="sidebar-content">
+        <div class="section-heading"><span>YOUR WORKSPACE</span><span class="private-dot">● Local session</span></div>
+        <h1>Start with a document.</h1>
+        <p class="muted">Upload a document and explore its contents through conversation.</p>
+        <label class="dropzone" id="dropzone" for="file-input" tabindex="0"
+               role="button" aria-label="Choose a TXT or text-based PDF document">
+          <span class="upload-icon" aria-hidden="true">↑</span>
+          <strong>Drop your document here</strong>
+          <span>or <span class="accent">browse files</span></span>
+          <small>TXT or text-based PDF · up to 10 MiB</small>
+        </label>
+        <input id="file-input" type="file" accept=".txt,.pdf,text/plain,application/pdf" hidden>
+        <section class="document" aria-labelledby="document-heading">
+          <div class="section-heading"><span id="document-heading">CURRENT DOCUMENT</span></div>
+          <div class="document-card"><span class="document-icon" aria-hidden="true">▤</span><div class="document-text"><strong id="document-name" dir="auto">No document yet</strong><span id="document-status">Waiting for upload</span></div><span class="status-dot" id="status-dot"></span></div>
+          <button id="delete-document" class="text-button" type="button"
+                  aria-label="Delete the current document" disabled>Delete document</button>
+        </section>
+      </div>
+      <div class="sidebar-bottom"><div class="privacy"><span aria-hidden="true">◇</span><p><strong>Made for local exploration</strong><br>Your session is held in memory.</p></div><button id="new-session" class="secondary-button" type="button" aria-label="Start a new session and clear the current document">↻ &nbsp; New session</button></div>
+    </aside>
+    <main class="main">
+      <header class="topbar"><div><span class="eyebrow">YOUR KNOWLEDGE SPACE</span><h2>Document chat</h2></div><span class="local-badge"><span>●</span> Local workspace</span></header>
+      <div id="notice" class="notice" role="alert" hidden></div>
+      <section id="conversation" class="conversation" aria-label="Conversation" aria-live="polite" aria-relevant="additions text">
+        <div id="empty-state" class="empty-state"><div class="hero-icon" aria-hidden="true">✳</div><div class="hero-label">MEET YOUR DOCUMENT COMPANION</div><h2>Curious minds,<br><span>better answers.</span></h2><p>Upload a document, then ask a question in English or Arabic. Nabd will find relevant passages to help answer.</p><div class="example"><span>✧</span><div><strong>Try asking</strong><br><span dir="auto">“What are the key points in this document?”</span></div></div></div>
+        <div id="messages" class="messages"></div>
+        <div id="loading" class="loading" role="status" hidden><span class="spinner" aria-hidden="true"></span><span id="loading-text">Preparing your document…</span></div>
+      </section>
+      <div class="composer-wrap"><form id="chat-form" class="composer"><label class="sr-only" for="question">Ask about your document</label><textarea id="question" dir="auto" rows="1" maxlength="4000" placeholder="Ask a question about your document..." disabled></textarea><button id="send" class="send-button" type="submit" aria-label="Send question" disabled>↑</button></form><p class="disclaimer">Answers can contain mistakes. Review the source details and original document.</p></div>
+    </main>
+  </div>
+</body>
+</html>

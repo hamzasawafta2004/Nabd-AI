@@ -44,7 +44,9 @@ def _answer(resources: AppResources, token: str, document_id: str, message: str)
         except LLMConfigurationError:
             raise _ServiceUnavailable() from None
         try:
-            result = RAGAnswerService(pipeline, llm).answer(message)
+            result = RAGAnswerService(pipeline, llm).answer(
+                message, max_context_chars=3000
+            )
         except (EmbeddingTokenLimitError, LLMTokenBudgetError):
             raise _QuestionTooLarge() from None
         except LLMTransportError:
