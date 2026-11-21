@@ -19,7 +19,7 @@ def index() -> FileResponse:
 
 @router.get("/assets/styles.css")
 def styles() -> FileResponse:
-    
+
     return FileResponse(WEB_DIRECTORY / "styles.css", media_type="text/css")
 
 

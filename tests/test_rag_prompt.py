@@ -53,6 +53,15 @@ def test_role_order_and_exact_question_and_context(question):
     assert assembly.context not in messages[0].content
     assert "same language" in messages[0].content
     assert "explicitly requests another language" in messages[0].content
+    assert "Answer directly and concisely." in messages[0].content
+    assert (
+        "Use the requested language consistently, while preserving names, "
+        "quotations, and technical terms when needed."
+    ) in messages[0].content
+    assert (
+        "Preserve the distinctions stated in the evidence and do not infer "
+        "a more specific fact than it supports."
+    ) in messages[0].content
 
 
 @pytest.mark.parametrize("omitted", [0, 3])
